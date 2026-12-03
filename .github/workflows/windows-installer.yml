@@ -33,6 +33,20 @@ jobs:
       - name: Run TypeScript checks
         run: npm run lint
 
+      - name: Install FFmpeg for integration tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install ffmpeg --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar FFmpeg para las pruebas: $LASTEXITCODE" }
+          $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $ffmpeg) { throw 'Chocolatey instaló FFmpeg, pero no se encontró ffmpeg.exe.' }
+          $ffmpegBin = Split-Path $ffmpeg.FullName -Parent
+          Add-Content -Path $env:GITHUB_PATH -Value $ffmpegBin
+          $env:PATH = "$ffmpegBin;$env:PATH"
+          & $ffmpeg.FullName -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg no pudo ejecutarse en el runner.' }
+
       - name: Run automated tests
         run: npm test
 
