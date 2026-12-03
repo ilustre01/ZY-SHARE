@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import Fastify from 'fastify';
 import middie from '@fastify/middie';
 import websocket from '@fastify/websocket';
-import { initDatabase } from './database/db.ts';
+import { closeDatabase, initDatabase } from './database/db.ts';
 import { registerApiRoutes, type WebSocketBroadcastHub } from './api/routes.ts';
 import { getAuthenticatedUserByToken } from './auth/authService.ts';
 import { getRealDashboardStats } from './system/systemInfo.ts';
@@ -35,6 +35,13 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   const app = Fastify({
     logger: false,
     bodyLimit: 64 * 1024 * 1024, // 64MB for M3U imports & local media uploads
+  });
+
+  // Release SQLite handles when the HTTP server shuts down. This is required
+  // on Windows, where an open SQLite file cannot be removed during test cleanup
+  // or application upgrades.
+  app.addHook('onClose', async () => {
+    closeDatabase(db);
   });
 
   await app.register(middie);
