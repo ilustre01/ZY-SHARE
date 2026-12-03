@@ -19,3 +19,10 @@ Plataforma multimedia privada autogestionada que convierte una PC Windows, Linux
 5. Consulta tu dirección IP local real en el panel **Red** para conectarte desde otros dispositivos (`http://IP-DE-LA-PC:8787`).
 
 Para más detalles, consulta `docs/WINDOWS_INSTALL_GUIDE.md` y `docs/REMOTE_ACCESS_VPN_PROXY.md`.
+
+
+## Instalador de Windows
+
+El repositorio incluye un flujo de GitHub Actions que compila un instalador Windows x64. Abre **Actions → Build ZY SHARE Windows installer → Run workflow** y descarga el artefacto `ZY-SHARE-Windows-x64-Installer` cuando termine correctamente.
+
+Durante la instalación puedes elegir entre inicio automático como aplicación al iniciar sesión o como servicio de Windows al arrancar el equipo. Son modos alternativos: no ejecutes ambos simultáneamente. Los datos persistentes quedan fuera de `Program Files`, en `%ProgramData%\ZY SHARE`, y se conservan al desinstalar. Para más detalles consulta `docs/WINDOWS_INSTALLER.md`.

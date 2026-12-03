@@ -1,0 +1,17 @@
+<service>
+  <id>ZYSharePrivateMediaServer</id>
+  <name>ZY SHARE Private Media Server</name>
+  <description>Servidor multimedia privado ZY SHARE de ZY INTERTECHNOLOGY.</description>
+  <executable>@@APPDIR@@\runtime\node.exe</executable>
+  <arguments>server.mjs</arguments>
+  <workingdirectory>@@APPDIR@@</workingdirectory>
+  <env name="NODE_ENV" value="production" />
+  <env name="ZY_ENV_FILE" value="@@CONFIGFILE@@" />
+  <startmode>Automatic</startmode>
+  <serviceaccount>
+    <username>NT AUTHORITY\LocalService</username>
+  </serviceaccount>
+  <onfailure action="restart" delay="10 sec" />
+  <logpath>@@LOGDIR@@</logpath>
+  <log mode="roll" />
+</service>

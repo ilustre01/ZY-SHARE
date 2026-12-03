@@ -1,5 +1,12 @@
-import 'dotenv/config';
+import path from 'node:path';
+import dotenv from 'dotenv';
 import { createZyShareServer } from './server/src/app.ts';
+
+// The installer stores configuration outside Program Files. Developers can
+// continue using a project-root .env file by default.
+dotenv.config({
+  path: process.env.ZY_ENV_FILE || path.resolve(process.cwd(), '.env'),
+});
 
 async function main() {
   const port = Number(process.env.PORT || 3000);

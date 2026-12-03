@@ -49,7 +49,20 @@ export function getThumbnailsDir(): string {
 }
 
 export function getBackupsDir(): string {
-  return path.resolve(path.join(process.cwd(), 'backups'));
+  // Keep new backups beside the database, not inside the read-only install folder.
+  const targetDir = path.join(getDataDir(), 'backups');
+  const legacyDir = path.resolve(path.join(process.cwd(), 'backups'));
+  if (path.resolve(targetDir).toLowerCase() !== legacyDir.toLowerCase() && fs.existsSync(legacyDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const entry of fs.readdirSync(legacyDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !/\.(db|sqlite|sqlite3)$/i.test(entry.name)) continue;
+      const targetFile = path.join(targetDir, entry.name);
+      if (!fs.existsSync(targetFile)) {
+        fs.copyFileSync(path.join(legacyDir, entry.name), targetFile);
+      }
+    }
+  }
+  return targetDir;
 }
 
 export function initDatabase(customDbPath?: string): DatabaseSync {

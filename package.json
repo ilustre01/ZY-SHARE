@@ -1,14 +1,16 @@
 {
-  "name": "react-example",
+  "name": "zy-share-private-media-server",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "NODE_ENV=production tsx server.ts",
+    "start": "node scripts/run-production.mjs",
     "build": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outfile=server.mjs",
+    "build:app": "npm run build && npm run build:server",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "node scripts/clean.mjs",
     "lint": "tsc --noEmit",
     "test": "tsx --test server/tests/*.test.ts"
   },
@@ -38,5 +40,9 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "@types/express": "^4.17.21"
+  },
+  "description": "ZY SHARE PRIVATE MEDIA SERVER - ZY INTERTECHNOLOGY",
+  "engines": {
+    "node": ">=22.12.0"
   }
 }
