@@ -74,7 +74,7 @@ Filename: "{sys}\cmd.exe"; Parameters: "/c start """" http://localhost:8787"; De
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\stop-zy-share.ps1"" -NoElevation"; Flags: runhidden waituntilterminated; RunOnceId: "StopZYShareBeforeUninstall"
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$s=Get-Service -Name 'ZYSharePrivateMediaServer' -ErrorAction SilentlyContinue; if($s){ & '{app}\service\ZYShareService.exe' stop; & '{app}\service\ZYShareService.exe' uninstall }"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveZYShareService"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\remove-service.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveZYShareService"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-NetFirewallRule -DisplayName 'ZY SHARE Media Server (TCP 8787)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"""; Flags: runhidden; RunOnceId: "RemoveZYShareFirewallRule"
 
 [Code]
