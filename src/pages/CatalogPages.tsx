@@ -1,0 +1,544 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  Play,
+  Film,
+  Tv2,
+  Music,
+  Image as ImageIcon,
+  Video,
+  Edit3,
+  ChevronLeft,
+  Search,
+  FolderPlus,
+} from 'lucide-react';
+import { apiFetch, buildMediaStreamUrl, buildThumbnailUrl } from '../services/api';
+import type { AppSection, MediaItem, MovieRecord, SeriesRecord } from '../types/zy';
+import { formatBytes, formatDuration, parseGenres } from '../utils/formatters';
+
+interface CatalogPageProps {
+  section: 'movies' | 'series' | 'music' | 'photos' | 'videos';
+  isAdmin: boolean;
+  searchQuery: string;
+  onPlayMedia: (mediaId: number) => void;
+  onNavigate: (sec: AppSection) => void;
+}
+
+export function CatalogPage({
+  section,
+  isAdmin,
+  searchQuery,
+  onPlayMedia,
+  onNavigate,
+}: CatalogPageProps) {
+  const [movies, setMovies] = useState<MovieRecord[]>([]);
+  const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
+  const [selectedSeries, setSelectedSeries] = useState<{
+    series: SeriesRecord;
+    seasons: Array<{ id: number; season_number: number; title: string }>;
+    episodes: Array<{
+      id: number;
+      media_file_id: number;
+      season_number: number;
+      episode_number: number;
+      title: string;
+      duration_sec: number;
+      thumbnail_path: string;
+      position_sec?: number;
+    }>;
+  } | null>(null);
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
+  const [editingMovie, setEditingMovie] = useState<MovieRecord | null>(null);
+  const [localFilter, setLocalFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
+
+  async function loadSectionData() {
+    setLoading(true);
+    try {
+      if (section === 'movies') {
+        const res = await apiFetch<{ movies: MovieRecord[] }>('/api/catalog/movies');
+        setMovies(res.movies);
+      } else if (section === 'series') {
+        setSelectedSeries(null);
+        const res = await apiFetch<{ series: SeriesRecord[] }>('/api/catalog/series');
+        setSeriesList(res.series);
+      } else {
+        const typeParam = section === 'music' ? 'music' : section === 'photos' ? 'photo' : 'video';
+        const res = await apiFetch<{ items: MediaItem[] }>(`/api/catalog/media?type=${typeParam}&limit=200`);
+        setMediaItems(res.items);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadSectionData();
+  }, [section]);
+
+  async function openSeriesDetail(seriesId: number) {
+    const res = await apiFetch<NonNullable<typeof selectedSeries>>(`/api/catalog/series/${seriesId}`);
+    setSelectedSeries(res);
+  }
+
+  async function saveMovieMetadata(e: FormEvent) {
+    e.preventDefault();
+    if (!editingMovie) return;
+    await apiFetch(`/api/catalog/movies/${editingMovie.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        title: editingMovie.title,
+        overview: editingMovie.overview,
+        year: editingMovie.year,
+        rating: editingMovie.rating,
+        genres: parseGenres(editingMovie.genres_json),
+      }),
+    });
+    setEditingMovie(null);
+    void loadSectionData();
+  }
+
+  const sectionMeta: Record<typeof section, { title: string; emptyTitle: string; emptyHint: string }> = {
+    movies: {
+      title: 'Películas',
+      emptyTitle: 'No hay películas registradas todavía',
+      emptyHint: 'Agrega una biblioteca con categoría Películas o Documentales y escanea tu carpeta local.',
+    },
+    series: {
+      title: 'Series y Episodios',
+      emptyTitle: 'No hay series registradas todavía',
+      emptyHint: 'Agrega una biblioteca con categoría Series o Anime con archivos nombrados como S01E01.',
+    },
+    music: {
+      title: 'Música y Audio',
+      emptyTitle: 'No hay pistas de audio todavía',
+      emptyHint: 'Agrega una carpeta de música MP3, FLAC, WAV u OGG desde Bibliotecas.',
+    },
+    photos: {
+      title: 'Fotografías',
+      emptyTitle: 'No hay fotografías todavía',
+      emptyHint: 'Agrega una biblioteca de Fotografías para explorar tus álbumes locales.',
+    },
+    videos: {
+      title: 'Vídeos Personales',
+      emptyTitle: 'No hay vídeos personales todavía',
+      emptyHint: 'Agrega una biblioteca de Vídeos personales o Otras bibliotecas.',
+    },
+  };
+
+  if (loading) {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className="h-52 rounded-xl bg-slate-200/70 dark:bg-slate-800/50 animate-pulse" />
+        ))}
+      </div>
+    );
+  }
+
+  // Series Detail View
+  if (section === 'series' && selectedSeries) {
+    return (
+      <div className="space-y-6">
+        <button
+          type="button"
+          onClick={() => setSelectedSeries(null)}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <span>Volver a Series</span>
+        </button>
+
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+            {selectedSeries.series.title}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {selectedSeries.seasons.length} temporadas · {selectedSeries.episodes.length} episodios
+            {selectedSeries.series.year ? ` · ${selectedSeries.series.year}` : ''}
+          </p>
+          {selectedSeries.series.overview && (
+            <p className="text-sm text-slate-700 dark:text-slate-300 pt-2">{selectedSeries.series.overview}</p>
+          )}
+        </div>
+
+        {selectedSeries.seasons.map((season) => {
+          const eps = selectedSeries.episodes.filter((e) => e.season_number === season.season_number);
+          return (
+            <div key={season.id} className="space-y-3">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                {season.title}
+              </h2>
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
+                {eps.map((ep) => (
+                  <div key={ep.id} className="flex items-center justify-between gap-4 p-4 hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors">
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="w-28 aspect-video rounded-lg overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
+                        {ep.thumbnail_path ? (
+                          <img
+                            src={buildThumbnailUrl(ep.media_file_id)}
+                            alt={ep.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Tv2 className="w-5 h-5 text-slate-500" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          E{String(ep.episode_number).padStart(2, '0')} · {ep.title}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                          {ep.duration_sec > 0 ? formatDuration(ep.duration_sec) : 'Duración pendiente'}
+                          {ep.position_sec && ep.position_sec > 0 ? ` · Visto hasta ${formatDuration(ep.position_sec)}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onPlayMedia(ep.media_file_id)}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0 transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Reproducir</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const filteredMovies = movies.filter((m) =>
+    !effectiveQuery || m.title.toLowerCase().includes(effectiveQuery)
+  );
+  const filteredSeries = seriesList.filter((s) =>
+    !effectiveQuery || s.title.toLowerCase().includes(effectiveQuery)
+  );
+  const filteredMedia = mediaItems.filter((item) =>
+    !effectiveQuery || item.file_name.toLowerCase().includes(effectiveQuery)
+  );
+
+  const isEmpty =
+    (section === 'movies' && filteredMovies.length === 0) ||
+    (section === 'series' && filteredSeries.length === 0) ||
+    (section !== 'movies' && section !== 'series' && filteredMedia.length === 0);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+          {sectionMeta[section].title}
+        </h1>
+        <div className="relative w-full sm:w-72">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="search"
+            value={localFilter}
+            onChange={(e) => setLocalFilter(e.target.value)}
+            placeholder={`Filtrar en ${sectionMeta[section].title.toLowerCase()}...`}
+            className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      </div>
+
+      {isEmpty && (
+        <div className="p-10 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] text-center space-y-3">
+          <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            {sectionMeta[section].emptyTitle}
+          </p>
+          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+            {sectionMeta[section].emptyHint}
+          </p>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onNavigate('libraries')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium mt-2"
+            >
+              <FolderPlus className="w-4 h-4" />
+              <span>Ir a Bibliotecas</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Movies Grid */}
+      {section === 'movies' && filteredMovies.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {filteredMovies.map((mv) => (
+            <div
+              key={mv.id}
+              className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
+            >
+              <button
+                type="button"
+                onClick={() => onPlayMedia(mv.media_file_id)}
+                className="group relative aspect-video bg-slate-900 overflow-hidden flex items-center justify-center"
+              >
+                {mv.thumbnail_path ? (
+                  <img
+                    src={buildThumbnailUrl(mv.media_file_id)}
+                    alt={mv.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <Film className="w-8 h-8 text-blue-400/70" />
+                )}
+                <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <span className="p-3 rounded-full bg-blue-600 text-white">
+                    <Play className="w-5 h-5 fill-current" />
+                  </span>
+                </div>
+              </button>
+              <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="font-semibold text-sm text-slate-900 dark:text-white line-clamp-1">
+                      {mv.title}
+                    </h2>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingMovie(mv)}
+                        aria-label={`Editar metadatos de ${mv.title}`}
+                        className="p-1 rounded text-slate-400 hover:text-blue-500"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-1">
+                    {mv.year || 'Sin año'}
+                    {mv.duration_sec > 0 ? ` · ${formatDuration(mv.duration_sec)}` : ''}
+                    {mv.resolution ? ` · ${mv.resolution}` : ''}
+                    {mv.format ? ` · ${mv.format}` : ''}
+                  </p>
+                  {mv.overview && (
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-2 line-clamp-2">
+                      {mv.overview}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onPlayMedia(mv.media_file_id)}
+                  className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
+                >
+                  Reproducir
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Series Grid */}
+      {section === 'series' && filteredSeries.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {filteredSeries.map((sr) => (
+            <button
+              key={sr.id}
+              type="button"
+              onClick={() => openSeriesDetail(sr.id)}
+              className="text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors p-5 space-y-2"
+            >
+              <div className="w-10 h-10 rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-2">
+                <Tv2 className="w-5 h-5" />
+              </div>
+              <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">
+                {sr.title}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {sr.season_count} temporadas · {sr.episode_count} episodios
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Music List */}
+      {section === 'music' && filteredMedia.length > 0 && (
+        <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
+          {filteredMedia.map((track) => (
+            <div key={track.id} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-900/50">
+              <div className="flex items-center gap-3 min-w-0">
+                <Music className="w-4 h-4 text-violet-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{track.file_name}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {track.extension.slice(1).toUpperCase()} · {formatBytes(track.size_bytes)}
+                    {track.duration_sec > 0 ? ` · ${formatDuration(track.duration_sec)}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPlayMedia(track.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Escuchar</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Photos Grid */}
+      {section === 'photos' && filteredMedia.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          {filteredMedia.map((photo) => (
+            <button
+              key={photo.id}
+              type="button"
+              onClick={() => onPlayMedia(photo.id)}
+              className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+            >
+              <div className="aspect-square bg-slate-900 overflow-hidden flex items-center justify-center">
+                <img
+                  src={photo.thumbnail_path ? buildThumbnailUrl(photo.id) : buildMediaStreamUrl(photo.id)}
+                  alt={photo.file_name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+              </div>
+              <div className="p-2.5">
+                <p className="text-xs font-medium text-slate-900 dark:text-white truncate">{photo.file_name}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Videos Grid */}
+      {section === 'videos' && filteredMedia.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {filteredMedia.map((vid) => (
+            <button
+              key={vid.id}
+              type="button"
+              onClick={() => onPlayMedia(vid.id)}
+              className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+            >
+              <div className="aspect-video bg-slate-900 flex items-center justify-center relative">
+                {vid.thumbnail_path ? (
+                  <img
+                    src={buildThumbnailUrl(vid.id)}
+                    alt={vid.file_name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Video className="w-8 h-8 text-blue-400/70" />
+                )}
+                <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <span className="p-2.5 rounded-full bg-blue-600 text-white">
+                    <Play className="w-4 h-4 fill-current" />
+                  </span>
+                </div>
+              </div>
+              <div className="p-3">
+                <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{vid.file_name}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                  {formatBytes(vid.size_bytes)}
+                  {vid.duration_sec > 0 ? ` · ${formatDuration(vid.duration_sec)}` : ''}
+                </p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Manual Movie Metadata Editor Modal */}
+      {editingMovie && (
+        <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={saveMovieMetadata}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-6 space-y-4 shadow-2xl"
+          >
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              Editar metadatos manualmente
+            </h2>
+            <div>
+              <label htmlFor="mv-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Título
+              </label>
+              <input
+                id="mv-title"
+                required
+                value={editingMovie.title}
+                onChange={(e) => setEditingMovie({ ...editingMovie, title: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="mv-year" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Año
+                </label>
+                <input
+                  id="mv-year"
+                  type="number"
+                  value={editingMovie.year ?? ''}
+                  onChange={(e) =>
+                    setEditingMovie({
+                      ...editingMovie,
+                      year: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="mv-rating" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Clasificación
+                </label>
+                <input
+                  id="mv-rating"
+                  value={editingMovie.rating}
+                  onChange={(e) => setEditingMovie({ ...editingMovie, rating: e.target.value })}
+                  placeholder="PG-13, +16, etc."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="mv-overview" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Sinopsis
+              </label>
+              <textarea
+                id="mv-overview"
+                rows={3}
+                value={editingMovie.overview}
+                onChange={(e) => setEditingMovie({ ...editingMovie, overview: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingMovie(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium"
+              >
+                Guardar cambios
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

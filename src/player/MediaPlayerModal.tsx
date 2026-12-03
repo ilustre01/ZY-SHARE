@@ -1,0 +1,704 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  RotateCcw,
+  RotateCw,
+  SkipBack,
+  SkipForward,
+  Subtitles,
+  Settings2,
+  X,
+  Heart,
+  Bookmark,
+} from 'lucide-react';
+import {
+  apiFetch,
+  buildMediaStreamUrl,
+  buildSubtitleUrl,
+} from '../services/api';
+import type { MediaItem, SubtitleTrack } from '../types/zy';
+import { formatBytes, formatDuration } from '../utils/formatters';
+
+interface MediaPlayerModalProps {
+  mediaId: number;
+  onClose: () => void;
+  onSwitchMedia: (nextMediaId: number) => void;
+  isAdmin: boolean;
+}
+
+interface MediaDetailPayload {
+  media: MediaItem;
+  movie?: { title: string; overview: string; year: number | null; resolution: string } | null;
+  episode?: {
+    title: string;
+    series_title: string;
+    season_number: number;
+    episode_number: number;
+    overview: string;
+  } | null;
+  nextEpisode?: { media_file_id: number; title: string; season_number: number; episode_number: number } | null;
+  prevEpisode?: { media_file_id: number; title: string; season_number: number; episode_number: number } | null;
+  history?: { position_sec: number; duration_sec: number; completed: number } | null;
+  isFavorite: boolean;
+  inMyList: boolean;
+  nativePlayable: boolean;
+}
+
+export function MediaPlayerModal({
+  mediaId,
+  onClose,
+  onSwitchMedia,
+}: MediaPlayerModalProps) {
+  const [detail, setDetail] = useState<MediaDetailPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [streamMode, setStreamMode] = useState<'direct' | 'direct_stream' | 'transcode'>('direct');
+  const [transcodeQuality, setTranscodeQuality] = useState('720p');
+  const [activeSubIndex, setActiveSubIndex] = useState<number | null>(null);
+  const [audioTrackIdx, setAudioTrackIdx] = useState(0);
+  const [audioTracks, setAudioTracks] = useState<Array<{ id: string; label: string }>>([]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const lastSavedRef = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    setActiveSubIndex(null);
+
+    apiFetch<MediaDetailPayload>(`/api/catalog/media/${mediaId}`)
+      .then((res) => {
+        if (!active) return;
+        setDetail(res);
+        setStreamMode(res.nativePlayable || res.media.media_type === 'music' ? 'direct' : 'transcode');
+        const resumePos =
+          res.history && !res.history.completed && res.history.position_sec > 2
+            ? res.history.position_sec
+            : 0;
+        setCurrentTime(resumePos);
+        setDuration(res.media.duration_sec || 0);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'No se pudo cargar el archivo');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      void apiFetch('/api/playback/stop', {
+        method: 'POST',
+        body: JSON.stringify({ itemType: 'media', itemId: mediaId }),
+      }).catch(() => {});
+    };
+  }, [mediaId]);
+
+  const title = detail
+    ? detail.movie?.title ||
+      (detail.episode
+        ? `${detail.episode.series_title} · T${detail.episode.season_number}E${detail.episode.episode_number} — ${detail.episode.title}`
+        : detail.media.file_name)
+    : 'Cargando...';
+
+  function saveProgress(pos: number, dur: number, completed = false) {
+    if (!detail) return;
+    void apiFetch('/api/playback/progress', {
+      method: 'POST',
+      body: JSON.stringify({
+        mediaFileId: mediaId,
+        positionSec: pos,
+        durationSec: dur,
+        completed,
+        title,
+        mode: streamMode === 'direct' ? 'Direct Play' : streamMode === 'direct_stream' ? 'Direct Stream' : `Transcode ${transcodeQuality}`,
+      }),
+    }).catch(() => {});
+  }
+
+  function getActiveElement(): HTMLMediaElement | null {
+    if (detail?.media.media_type === 'music') return audioRef.current;
+    return videoRef.current;
+  }
+
+  function togglePlay() {
+    const el = getActiveElement();
+    if (!el) return;
+    if (el.paused) {
+      void el.play();
+    } else {
+      el.pause();
+    }
+  }
+
+  function seekRelative(delta: number) {
+    const el = getActiveElement();
+    if (!el) return;
+    el.currentTime = Math.max(0, Math.min(el.duration || duration || 0, el.currentTime + delta));
+  }
+
+  function handleSeekBar(val: number) {
+    const el = getActiveElement();
+    if (!el) return;
+    el.currentTime = val;
+    setCurrentTime(val);
+  }
+
+  function handleVolumeChange(val: number) {
+    setVolume(val);
+    setMuted(val === 0);
+    const el = getActiveElement();
+    if (el) {
+      el.volume = val;
+      el.muted = val === 0;
+    }
+  }
+
+  function toggleMute() {
+    const el = getActiveElement();
+    const next = !muted;
+    setMuted(next);
+    if (el) el.muted = next;
+  }
+
+  function changeSpeed(rate: number) {
+    setPlaybackRate(rate);
+    const el = getActiveElement();
+    if (el) el.playbackRate = rate;
+  }
+
+  async function toggleFullscreen() {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      await containerRef.current.requestFullscreen().catch(() => {});
+      setIsFullscreen(true);
+    } else {
+      await document.exitFullscreen().catch(() => {});
+      setIsFullscreen(false);
+    }
+  }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        onClose();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === 'ArrowRight') {
+        seekRelative(10);
+      } else if (e.key === 'ArrowLeft') {
+        seekRelative(-10);
+      } else if (e.key.toLowerCase() === 'f') {
+        void toggleFullscreen();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  async function toggleFavorite() {
+    if (!detail) return;
+    const res = await apiFetch<{ active: boolean }>('/api/user/favorites', {
+      method: 'POST',
+      body: JSON.stringify({ targetType: 'media', targetId: mediaId }),
+    });
+    setDetail({ ...detail, isFavorite: res.active });
+  }
+
+  async function toggleMyList() {
+    if (!detail) return;
+    const res = await apiFetch<{ active: boolean }>('/api/user/mylist', {
+      method: 'POST',
+      body: JSON.stringify({ targetType: 'media', targetId: mediaId }),
+    });
+    setDetail({ ...detail, inMyList: res.active });
+  }
+
+  const subtitles: SubtitleTrack[] = (() => {
+    if (!detail?.media.subtitles_json) return [];
+    try {
+      return JSON.parse(detail.media.subtitles_json) as SubtitleTrack[];
+    } catch {
+      return [];
+    }
+  })();
+
+  const streamUrl = detail
+    ? buildMediaStreamUrl(mediaId, {
+        mode: streamMode,
+        quality: transcodeQuality,
+        start: streamMode !== 'direct' ? currentTime : 0,
+      })
+    : '';
+
+  const isPhoto = detail?.media.media_type === 'photo';
+  const isMusic = detail?.media.media_type === 'music';
+
+  return (
+    <div
+      ref={containerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Reproductor: ${title}`}
+      className="fixed inset-0 z-50 bg-[#04060E]/95 backdrop-blur-md flex flex-col text-slate-100"
+    >
+      {/* Top Bar */}
+      <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-white/10 bg-[#060913]/90">
+        <div className="min-w-0">
+          <h2 className="font-display text-base font-semibold text-white truncate">{title}</h2>
+          {detail && (
+            <p className="text-xs text-slate-400 tabular-nums">
+              {detail.media.extension.toUpperCase().replace('.', '')}
+              {' · '}
+              {formatBytes(detail.media.size_bytes)}
+              {detail.media.width > 0 ? ` · ${detail.media.width}×${detail.media.height}` : ''}
+              {detail.media.video_codec ? ` · ${detail.media.video_codec}` : ''}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {detail && (
+            <>
+              <button
+                type="button"
+                onClick={toggleFavorite}
+                aria-label={detail.isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+                className={`p-2 rounded-lg border transition-colors ${
+                  detail.isFavorite
+                    ? 'border-blue-500/60 bg-blue-600/20 text-blue-300'
+                    : 'border-white/10 hover:bg-white/10 text-slate-300'
+                }`}
+              >
+                <Heart className={`w-4 h-4 ${detail.isFavorite ? 'fill-current' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={toggleMyList}
+                aria-label={detail.inMyList ? 'Quitar de mi lista' : 'Añadir a mi lista'}
+                className={`p-2 rounded-lg border transition-colors ${
+                  detail.inMyList
+                    ? 'border-violet-500/60 bg-violet-600/20 text-violet-300'
+                    : 'border-white/10 hover:bg-white/10 text-slate-300'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 ${detail.inMyList ? 'fill-current' : ''}`} />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              saveProgress(currentTime, duration);
+              onClose();
+            }}
+            aria-label="Cerrar reproductor"
+            className="p-2 rounded-lg border border-white/10 hover:bg-white/10 text-slate-200 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main Media Viewport */}
+      <div className="flex-1 relative flex items-center justify-center overflow-hidden p-4">
+        {loading && (
+          <div className="text-sm text-slate-400">Preparando flujo multimedia...</div>
+        )}
+        {error && (
+          <div role="alert" className="max-w-md p-4 rounded-xl border border-red-500/40 bg-red-950/40 text-sm text-red-200">
+            {error}
+          </div>
+        )}
+
+        {!loading && !error && detail && isPhoto && (
+          <img
+            src={streamUrl}
+            alt={detail.media.file_name}
+            referrerPolicy="no-referrer"
+            className="max-h-full max-w-full object-contain rounded-lg shadow-2xl"
+          />
+        )}
+
+        {!loading && !error && detail && isMusic && (
+          <div className="w-full max-w-lg p-8 rounded-2xl border border-white/10 bg-[#0B1120] text-center space-y-5">
+            <img
+              src="/src/assets/images/zy_avatar_obsidian_1796280616321.jpg"
+              alt={detail.media.file_name}
+              referrerPolicy="no-referrer"
+              className="w-40 h-40 mx-auto rounded-xl object-cover border border-white/10"
+            />
+            <div>
+              <h3 className="font-display text-lg font-semibold text-white truncate">
+                {detail.media.file_name}
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Audio local · {detail.media.audio_codec || detail.media.extension.slice(1).toUpperCase()}
+              </p>
+            </div>
+            <audio
+              ref={audioRef}
+              src={streamUrl}
+              autoPlay
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onLoadedMetadata={(e) => {
+                const el = e.currentTarget;
+                setDuration(el.duration || detail.media.duration_sec || 0);
+                if (currentTime > 0 && currentTime < el.duration) el.currentTime = currentTime;
+              }}
+              onTimeUpdate={(e) => {
+                const t = e.currentTarget.currentTime;
+                setCurrentTime(t);
+                if (Math.abs(t - lastSavedRef.current) >= 5) {
+                  lastSavedRef.current = t;
+                  saveProgress(t, e.currentTarget.duration || duration);
+                }
+              }}
+              onEnded={() => saveProgress(duration, duration, true)}
+              className="hidden"
+            />
+          </div>
+        )}
+
+        {!loading && !error && detail && !isPhoto && !isMusic && (
+          <video
+            ref={videoRef}
+            key={`${mediaId}-${streamMode}-${transcodeQuality}`}
+            src={streamUrl}
+            autoPlay
+            playsInline
+            crossOrigin="anonymous"
+            onClick={togglePlay}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onError={() => {
+              if (streamMode === 'direct') {
+                setStreamMode('transcode');
+              } else {
+                setError('El navegador no pudo reproducir este formato. Verifica la compatibilidad o FFmpeg.');
+              }
+            }}
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              setDuration(v.duration || detail.media.duration_sec || 0);
+              if (streamMode === 'direct' && currentTime > 0 && currentTime < v.duration) {
+                v.currentTime = currentTime;
+              }
+              v.playbackRate = playbackRate;
+              const rawTracks = (v as unknown as { audioTracks?: ArrayLike<{ id: string; label: string; enabled: boolean }> }).audioTracks;
+              if (rawTracks && rawTracks.length > 0) {
+                const list: Array<{ id: string; label: string }> = [];
+                for (let i = 0; i < rawTracks.length; i++) {
+                  list.push({ id: rawTracks[i].id || String(i), label: rawTracks[i].label || `Pista ${i + 1}` });
+                }
+                setAudioTracks(list);
+              }
+            }}
+            onTimeUpdate={(e) => {
+              const t = e.currentTarget.currentTime;
+              setCurrentTime(t);
+              if (Math.abs(t - lastSavedRef.current) >= 5) {
+                lastSavedRef.current = t;
+                saveProgress(t, e.currentTarget.duration || duration);
+              }
+            }}
+            onEnded={() => {
+              saveProgress(duration, duration, true);
+              if (detail.nextEpisode) {
+                onSwitchMedia(detail.nextEpisode.media_file_id);
+              }
+            }}
+            className="max-h-full max-w-full w-full h-full object-contain rounded-lg"
+          >
+            {subtitles.map((sub, idx) => (
+              <track
+                key={sub.path}
+                kind="subtitles"
+                label={sub.label}
+                srcLang={sub.lang || 'es'}
+                src={buildSubtitleUrl(mediaId, idx)}
+                default={activeSubIndex === idx}
+              />
+            ))}
+          </video>
+        )}
+
+        {/* Settings Overlay */}
+        {showSettingsMenu && detail && !isPhoto && (
+          <div className="absolute bottom-4 right-5 w-72 p-4 rounded-xl border border-white/15 bg-[#0B1120]/95 backdrop-blur-xl shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-white">Ajustes de reproducción</span>
+              <button type="button" onClick={() => setShowSettingsMenu(false)} className="text-slate-400 hover:text-white">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {!isMusic && (
+              <div>
+                <p className="text-slate-400 mb-1.5">Modo de streaming</p>
+                <div className="grid grid-cols-3 gap-1">
+                  {[
+                    { id: 'direct', label: 'Direct Play' },
+                    { id: 'direct_stream', label: 'Remux' },
+                    { id: 'transcode', label: 'Transcode' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setStreamMode(m.id as 'direct' | 'direct_stream' | 'transcode')}
+                      className={`px-2 py-1.5 rounded-md font-medium transition-colors ${
+                        streamMode === m.id ? 'bg-blue-600 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {streamMode === 'transcode' && !isMusic && (
+              <div>
+                <p className="text-slate-400 mb-1.5">Calidad objetivo</p>
+                <div className="grid grid-cols-4 gap-1">
+                  {['1080p', '720p', '480p', '360p'].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => setTranscodeQuality(q)}
+                      className={`px-2 py-1.5 rounded-md font-medium tabular-nums ${
+                        transcodeQuality === q ? 'bg-blue-600 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <p className="text-slate-400 mb-1.5">Velocidad</p>
+              <div className="grid grid-cols-5 gap-1">
+                {[0.75, 1, 1.25, 1.5, 2].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => changeSpeed(r)}
+                    className={`px-1.5 py-1.5 rounded-md font-medium tabular-nums ${
+                      playbackRate === r ? 'bg-blue-600 text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {r}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {audioTracks.length > 1 && (
+              <div>
+                <p className="text-slate-400 mb-1.5">Pista de audio</p>
+                <select
+                  value={audioTrackIdx}
+                  onChange={(e) => {
+                    const idx = Number(e.target.value);
+                    setAudioTrackIdx(idx);
+                    const v = videoRef.current as unknown as {
+                      audioTracks?: Array<{ enabled: boolean }>;
+                    } | null;
+                    if (v?.audioTracks) {
+                      for (let i = 0; i < v.audioTracks.length; i++) {
+                        v.audioTracks[i].enabled = i === idx;
+                      }
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 text-white"
+                >
+                  {audioTracks.map((t, i) => (
+                    <option key={t.id} value={i} className="bg-slate-900">
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {subtitles.length > 0 && (
+              <div>
+                <p className="text-slate-400 mb-1.5">Subtítulos</p>
+                <select
+                  value={activeSubIndex === null ? '' : String(activeSubIndex)}
+                  onChange={(e) => {
+                    const val = e.target.value === '' ? null : Number(e.target.value);
+                    setActiveSubIndex(val);
+                    const v = videoRef.current;
+                    if (v) {
+                      for (let i = 0; i < v.textTracks.length; i++) {
+                        v.textTracks[i].mode = val === i ? 'showing' : 'disabled';
+                      }
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 text-white"
+                >
+                  <option value="" className="bg-slate-900">Desactivados</option>
+                  {subtitles.map((s, idx) => (
+                    <option key={s.path} value={idx} className="bg-slate-900">
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Transport Controls */}
+      {!isPhoto && detail && (
+        <div className="px-5 py-3.5 border-t border-white/10 bg-[#060913]/95 space-y-2.5">
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-mono tabular-nums text-slate-300 w-14 text-right">
+              {formatDuration(currentTime)}
+            </span>
+            <input
+              type="range"
+              aria-label="Posición de reproducción"
+              min={0}
+              max={Math.max(duration, 1)}
+              step={1}
+              value={Math.min(currentTime, Math.max(duration, 1))}
+              onChange={(e) => handleSeekBar(Number(e.target.value))}
+              className="flex-1 accent-blue-500 h-1.5 cursor-pointer"
+            />
+            <span className="text-xs font-mono tabular-nums text-slate-400 w-14">
+              {formatDuration(duration)}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {detail.prevEpisode && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchMedia(detail.prevEpisode!.media_file_id)}
+                  aria-label="Episodio anterior"
+                  className="p-2 rounded-lg hover:bg-white/10 text-slate-200 transition-colors"
+                >
+                  <SkipBack className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => seekRelative(-10)}
+                aria-label="Retroceder 10 segundos"
+                className="p-2 rounded-lg hover:bg-white/10 text-slate-200 transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={playing ? 'Pausar' : 'Reproducir'}
+                className="p-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+              >
+                {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => seekRelative(10)}
+                aria-label="Adelantar 10 segundos"
+                className="p-2 rounded-lg hover:bg-white/10 text-slate-200 transition-colors"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+              {detail.nextEpisode && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchMedia(detail.nextEpisode!.media_file_id)}
+                  aria-label="Siguiente episodio"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>Siguiente episodio</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={muted ? 'Activar sonido' : 'Silenciar'}
+                  className="p-2 rounded-lg hover:bg-white/10 text-slate-200"
+                >
+                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+                <input
+                  type="range"
+                  aria-label="Volumen"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  className="w-20 accent-blue-500 h-1.5 cursor-pointer"
+                />
+              </div>
+
+              {subtitles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsMenu((s) => !s)}
+                  aria-label="Subtítulos disponibles"
+                  className="p-2 rounded-lg hover:bg-white/10 text-slate-200"
+                >
+                  <Subtitles className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowSettingsMenu((s) => !s)}
+                aria-label="Opciones de reproducción y transcodificación"
+                className="p-2 rounded-lg hover:bg-white/10 text-slate-200"
+              >
+                <Settings2 className="w-4 h-4" />
+              </button>
+
+              {!isMusic && (
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+                  className="p-2 rounded-lg hover:bg-white/10 text-slate-200"
+                >
+                  {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

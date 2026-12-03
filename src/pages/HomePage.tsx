@@ -1,0 +1,438 @@
+import { useEffect, useState } from 'react';
+import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight } from 'lucide-react';
+import { apiFetch, buildThumbnailUrl } from '../services/api';
+import type { AppSection, MediaItem } from '../types/zy';
+import { formatDuration } from '../utils/formatters';
+
+interface HomeCatalogResponse {
+  continueWatching: Array<{
+    position_sec: number;
+    duration_sec: number;
+    media_file_id: number;
+    file_name: string;
+    media_type: string;
+    thumbnail_path: string;
+    movie_title?: string;
+    episode_title?: string;
+    season_number?: number;
+    episode_number?: number;
+    series_title?: string;
+  }>;
+  recentlyAdded: MediaItem[];
+  mostPlayed: MediaItem[];
+  favorites: Array<{
+    target_type: string;
+    target_id: number;
+    media_file_id?: number;
+    file_name?: string;
+    media_type?: string;
+    thumbnail_path?: string;
+    movie_title?: string;
+    series_title?: string;
+  }>;
+  myList: Array<{
+    target_type: string;
+    target_id: number;
+    media_file_id?: number;
+    file_name?: string;
+    media_type?: string;
+    thumbnail_path?: string;
+    movie_title?: string;
+    series_title?: string;
+  }>;
+  recommendations: MediaItem[];
+}
+
+interface HomePageProps {
+  isAdmin: boolean;
+  onPlayMedia: (mediaId: number) => void;
+  onNavigate: (section: AppSection) => void;
+}
+
+export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
+  const [data, setData] = useState<HomeCatalogResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setLoading(true);
+    apiFetch<HomeCatalogResponse>('/api/catalog/home')
+      .then((res) => setData(res))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inicio'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/50 animate-pulse" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-44 rounded-xl bg-slate-200/70 dark:bg-slate-800/50 animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div role="alert" className="p-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-700 dark:text-red-300">
+        {error}
+      </div>
+    );
+  }
+
+  const hasMedia =
+    (data?.recentlyAdded.length || 0) > 0 || (data?.continueWatching.length || 0) > 0;
+
+  return (
+    <div className="space-y-10">
+      {/* Hero Banner */}
+      <section className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-[#0B1120] min-h-[260px] flex items-end">
+        <img
+          src="/src/assets/images/zy_cinema_backdrop_1796280615356.jpg"
+          alt="ZY SHARE Centro Multimedia Privado"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-70"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#060913]/95 via-[#060913]/70 to-transparent" />
+        <div className="relative z-10 p-6 sm:p-10 max-w-2xl space-y-4">
+          <p className="text-xs font-medium text-blue-400">
+            ZY SHARE PRIVATE MEDIA SERVER · ZY INTERTECHNOLOGY
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight [text-wrap:balance]">
+            {hasMedia
+              ? 'Tu biblioteca multimedia privada lista para reproducir.'
+              : 'Conecta tus carpetas locales y listas de televisión.'}
+          </h1>
+          <p className="text-sm text-slate-300 leading-relaxed">
+            {hasMedia
+              ? 'Reproducción directa en red local, guardado automático de progreso y televisión en vivo M3U/M3U8.'
+              : 'Agrega una carpeta de películas, series, música o fotografías desde tu computadora, o importa una lista M3U en ZY LIVE TV.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate('libraries')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0"
+              >
+                <FolderPlus className="w-4 h-4" />
+                <span>Administrar bibliotecas</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('livetv')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0"
+            >
+              <Tv className="w-4 h-4" />
+              <span>Abrir ZY LIVE TV</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {!hasMedia && (
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              1. Agrega tus carpetas locales
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Autoriza directorios reales de tu disco duro para Películas, Series, Música o Fotografías.
+            </p>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate('libraries')}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline pt-1"
+              >
+                <span>Ir a Bibliotecas</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              2. Importa canales en ZY LIVE TV
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Carga tus propias listas M3U/M3U8 por URL, archivo o texto pegado para ver televisión en vivo.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('playlists')}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline pt-1"
+            >
+              <span>Gestionar listas M3U</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              3. Conecta otros dispositivos
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Consulta tu dirección IP local real en el panel de Red para abrir ZY SHARE desde Android, PC o Smart TV.
+            </p>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate('network')}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline pt-1"
+              >
+                <span>Ver direcciones de red</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Continue Watching */}
+      {data && data.continueWatching.length > 0 && (
+        <section className="space-y-4">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            Continuar viendo
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {data.continueWatching.map((item) => {
+              const title =
+                item.movie_title ||
+                (item.series_title
+                  ? `${item.series_title} · T${item.season_number}E${item.episode_number}`
+                  : item.file_name);
+              const pct =
+                item.duration_sec > 0
+                  ? Math.min(100, Math.round((item.position_sec / item.duration_sec) * 100))
+                  : 0;
+
+              return (
+                <button
+                  key={item.media_file_id}
+                  type="button"
+                  onClick={() => onPlayMedia(item.media_file_id)}
+                  className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+                >
+                  <div className="relative aspect-video bg-slate-900 overflow-hidden">
+                    {item.thumbnail_path ? (
+                      <img
+                        src={buildThumbnailUrl(item.media_file_id)}
+                        alt={title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-blue-950/60">
+                        <Film className="w-8 h-8 text-blue-400/70" />
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <span className="p-3 rounded-full bg-blue-600 text-white shadow-lg">
+                        <Play className="w-5 h-5 fill-current" />
+                      </span>
+                    </div>
+                    <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
+                      <div className="h-full bg-blue-500" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                  <div className="p-3">
+                    <p className="font-medium text-sm text-slate-900 dark:text-white truncate">{title}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      {formatDuration(item.position_sec)} / {formatDuration(item.duration_sec)}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Recently Added */}
+      {data && data.recentlyAdded.length > 0 && (
+        <MediaRowSection
+          title="Recién agregadas"
+          items={data.recentlyAdded}
+          onPlayMedia={onPlayMedia}
+        />
+      )}
+
+      {/* Most Played */}
+      {data && data.mostPlayed.length > 0 && (
+        <MediaRowSection
+          title="Más reproducidas"
+          items={data.mostPlayed}
+          onPlayMedia={onPlayMedia}
+        />
+      )}
+
+      {/* Favorites */}
+      {data && data.favorites.filter((f) => f.media_file_id).length > 0 && (
+        <section className="space-y-4">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            Favoritos
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {data.favorites
+              .filter((f) => f.media_file_id)
+              .map((fav) => {
+                const title = fav.movie_title || fav.series_title || fav.file_name || 'Elemento';
+                return (
+                  <button
+                    key={`${fav.target_type}-${fav.target_id}`}
+                    type="button"
+                    onClick={() => onPlayMedia(fav.media_file_id!)}
+                    className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+                  >
+                    <div className="aspect-video bg-slate-900 flex items-center justify-center">
+                      {fav.thumbnail_path ? (
+                        <img
+                          src={buildThumbnailUrl(fav.media_file_id!)}
+                          alt={title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Film className="w-7 h-7 text-slate-500" />
+                      )}
+                    </div>
+                    <div className="p-3">
+                      <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{title}</p>
+                    </div>
+                  </button>
+                );
+              })}
+          </div>
+        </section>
+      )}
+
+      {/* My List */}
+      {data && data.myList.filter((m) => m.media_file_id).length > 0 && (
+        <section className="space-y-4">
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            Mi lista
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {data.myList
+              .filter((m) => m.media_file_id)
+              .map((item) => {
+                const title = item.movie_title || item.series_title || item.file_name || 'Elemento';
+                return (
+                  <button
+                    key={`${item.target_type}-${item.target_id}`}
+                    type="button"
+                    onClick={() => onPlayMedia(item.media_file_id!)}
+                    className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+                  >
+                    <div className="aspect-video bg-slate-900 flex items-center justify-center">
+                      {item.thumbnail_path ? (
+                        <img
+                          src={buildThumbnailUrl(item.media_file_id!)}
+                          alt={title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Film className="w-7 h-7 text-slate-500" />
+                      )}
+                    </div>
+                    <div className="p-3">
+                      <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{title}</p>
+                    </div>
+                  </button>
+                );
+              })}
+          </div>
+        </section>
+      )}
+
+      {/* Library-based recommendations */}
+      {data && data.recommendations.length > 0 && (
+        <MediaRowSection
+          title="Recomendado de tus bibliotecas"
+          items={data.recommendations}
+          onPlayMedia={onPlayMedia}
+        />
+      )}
+    </div>
+  );
+}
+
+function MediaRowSection({
+  title,
+  items,
+  onPlayMedia,
+}: {
+  title: string;
+  items: MediaItem[];
+  onPlayMedia: (mediaId: number) => void;
+}) {
+  return (
+    <section className="space-y-4">
+      <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">{title}</h2>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        {items.map((item) => {
+          const mediaId = item.media_file_id || item.id;
+          const displayTitle =
+            item.movie_title ||
+            (item.series_title
+              ? `${item.series_title} · T${item.season_number}E${item.episode_number}`
+              : item.file_name);
+
+          return (
+            <button
+              key={mediaId}
+              type="button"
+              onClick={() => onPlayMedia(mediaId)}
+              className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+            >
+              <div className="relative aspect-video bg-slate-900 overflow-hidden flex items-center justify-center">
+                {item.thumbnail_path ? (
+                  <img
+                    src={buildThumbnailUrl(mediaId)}
+                    alt={displayTitle}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : item.media_type === 'music' ? (
+                  <Music className="w-8 h-8 text-violet-400/70" />
+                ) : item.media_type === 'photo' ? (
+                  <ImageIcon className="w-8 h-8 text-blue-400/70" />
+                ) : item.media_type === 'video' ? (
+                  <Video className="w-8 h-8 text-blue-400/70" />
+                ) : (
+                  <Film className="w-8 h-8 text-blue-400/70" />
+                )}
+                <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <span className="p-2.5 rounded-full bg-blue-600 text-white">
+                    <Play className="w-4 h-4 fill-current" />
+                  </span>
+                </div>
+              </div>
+              <div className="p-3">
+                <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                  {displayTitle}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 truncate">
+                  {item.media_type === 'movie'
+                    ? 'Película'
+                    : item.media_type === 'episode'
+                      ? 'Episodio'
+                      : item.media_type === 'music'
+                        ? 'Música'
+                        : item.media_type === 'photo'
+                          ? 'Fotografía'
+                          : 'Vídeo'}
+                  {item.duration_sec > 0 ? ` · ${formatDuration(item.duration_sec)}` : ''}
+                </p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

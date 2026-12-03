@@ -1,11 +1,21 @@
-<div align="center">
+# ZY SHARE PRIVATE MEDIA SERVER
+Desarrollado por **ZY INTERTECHNOLOGY**
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Plataforma multimedia privada autogestionada que convierte una PC Windows, Linux o macOS en un servidor multimedia central para red local (LAN/Wi-Fi), accesible desde navegadores web en PC, Android, tablets y Smart TVs compatibles.
 
-  <h1>Built with AI Studio</h2>
+## Características principales
+- **Arquitectura servidor-cliente local**: Sin dependencia obligatoria de servicios cloud ni Internet para archivos locales.
+- **Bibliotecas multimedia**: Escaneo incremental de carpetas autorizadas (Películas, Series, Anime, Documentales, Música, Vídeos personales, Fotografías) con extracción de metadatos vía `ffprobe` y generación de miniaturas vía `ffmpeg`.
+- **Streaming HTTP Range y Transcodificación**: Soporte nativo de `HTTP 200` y `HTTP 206 Partial Content` por bloques sin cargar archivos completos en RAM, más transcodificación adaptativa con FFmpeg y soporte opcional de aceleración por hardware.
+- **ZY LIVE TV**: Parser de listas IPTV M3U y M3U8, organización automática por `group-title`, reproductor HLS.js, guía de canales, favoritos, historial y **Proxy HLS Seguro** con mitigación SSRF.
+- **Modo Smart TV**: Interfaz optimizada para pantallas grandes con navegación por teclado / control remoto (flechas, Enter/OK, Esc).
+- **Seguridad y Multi-usuario**: Contraseñas cifradas con `scrypt`, roles (`Administrador`, `Usuario`, `Invitado`), restricción por biblioteca, aprobación de dispositivos, revocación de sesiones, registros de actividad y copias de seguridad SQLite.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Inicio rápido (Windows 10 / 11)
+1. Instala **Node.js LTS (v22+)** y opcionalmente **FFmpeg**.
+2. Ejecuta `scripts\start-zy-share.bat` (puerto por defecto `8787`).
+3. Crea la cuenta de administrador inicial en el asistente web.
+4. Agrega tus carpetas locales en **Bibliotecas** o importa listas en **ZY LIVE TV**.
+5. Consulta tu dirección IP local real en el panel **Red** para conectarte desde otros dispositivos (`http://IP-DE-LA-PC:8787`).
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+Para más detalles, consulta `docs/WINDOWS_INSTALL_GUIDE.md` y `docs/REMOTE_ACCESS_VPN_PROXY.md`.

@@ -1,0 +1,1394 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  canAccessLibrary,
+  getAuthenticatedUserByStreamTicket,
+  getAuthenticatedUserByToken,
+  getAuthStatus,
+  logActivity,
+  loginWithCredentials,
+  revokeSession,
+  setupInitialAdmin,
+  type AuthenticatedUser,
+} from '../auth/authService.ts';
+import {
+  createDatabaseBackup,
+  getAllSettings,
+  getBackupsDir,
+  getThumbnailsDir,
+  setSetting,
+} from '../database/db.ts';
+import { deleteDevice, listActiveSessions, listDevices, setDeviceAuthorization } from '../devices/deviceService.ts';
+import { getActiveScanProgress, getMimeTypeForExt, scanLibrary } from '../libraries/libraryScanner.ts';
+import { proxyHlsResource } from '../live-tv/hlsProxy.ts';
+import { createOrImportPlaylist, refreshPlaylist } from '../live-tv/liveTvService.ts';
+import { detectFfmpegCapabilities } from '../media/ffprobeService.ts';
+import { createStreamTicket } from '../security/crypto.ts';
+import { isPathInsideAnyDirectory, isPathInsideDirectory, sanitizeFolderInput } from '../security/pathGuard.ts';
+import { MemoryRateLimiter } from '../security/rateLimit.ts';
+import { convertSrtToVtt, streamFileWithRange } from '../streaming/rangeStreamer.ts';
+import {
+  clearPlaybackHeartbeat,
+  detectLanAddresses,
+  getDiskStats,
+  getRealDashboardStats,
+  registerPlaybackHeartbeat,
+} from '../system/systemInfo.ts';
+import { getTranscodeStatus, isBrowserNativelyCompatible, stopTranscodeJob, streamTranscodedMedia } from '../transcoding/transcoder.ts';
+import { createUser, deleteUser, listRoles, listUsers, updateUser } from '../users/userService.ts';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    zyUser?: AuthenticatedUser;
+  }
+}
+
+export interface WebSocketBroadcastHub {
+  broadcast: (event: string, payload: unknown) => void;
+}
+
+export function registerApiRoutes(
+  app: FastifyInstance,
+  db: DatabaseSync,
+  getRunningPort: () => number,
+  wsHub: WebSocketBroadcastHub
+): void {
+  const loginLimiter = new MemoryRateLimiter(15, 60_000);
+  const proxyLimiter = new MemoryRateLimiter(300, 60_000);
+
+  function extractBearerToken(req: FastifyRequest): string {
+    const auth = req.headers.authorization;
+    if (!auth) return '';
+    if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+    return '';
+  }
+
+  function authenticateRequest(req: FastifyRequest, allowStreamTicket = false): AuthenticatedUser | null {
+    const bearer = extractBearerToken(req);
+    if (bearer) {
+      const user = getAuthenticatedUserByToken(db, bearer);
+      if (user) return user;
+    }
+    if (allowStreamTicket) {
+      const q = req.query as Record<string, string | undefined>;
+      if (q?.st) {
+        return getAuthenticatedUserByStreamTicket(db, q.st);
+      }
+    }
+    return null;
+  }
+
+  async function requireAuth(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const user = authenticateRequest(req, false);
+    if (!user) {
+      reply.code(401).send({ error: 'Sesión no válida o expirada' });
+      return;
+    }
+    req.zyUser = user;
+  }
+
+  async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+    await requireAuth(req, reply);
+    if (reply.sent) return;
+    if (!req.zyUser?.permissions.admin && req.zyUser?.roleName !== 'Administrador') {
+      reply.code(403).send({ error: 'Acceso restringido a administradores' });
+    }
+  }
+
+  function getAuthorizedLibraryDirs(): string[] {
+    const rows = db.prepare('SELECT folder_path FROM Libraries').all() as Array<{ folder_path: string }>;
+    return rows.map((r) => path.resolve(r.folder_path));
+  }
+
+  function assertMediaFileAccessible(user: AuthenticatedUser, mediaId: number) {
+    const media = db
+      .prepare(
+        `SELECT m.*, l.folder_path, l.name as library_name, l.category as library_category
+         FROM MediaFiles m
+         JOIN Libraries l ON l.id = m.library_id
+         WHERE m.id = ? AND m.is_missing = 0`
+      )
+      .get(mediaId) as Record<string, unknown> | undefined;
+
+    if (!media) return { ok: false as const, code: 404, error: 'Archivo multimedia no encontrado' };
+    if (!canAccessLibrary(user, Number(media.library_id))) {
+      return { ok: false as const, code: 403, error: 'No tienes permiso para acceder a esta biblioteca' };
+    }
+    const filePath = String(media.file_path);
+    const libFolder = String(media.folder_path);
+    if (!isPathInsideDirectory(filePath, libFolder)) {
+      return { ok: false as const, code: 403, error: 'Ruta fuera de la biblioteca autorizada' };
+    }
+    return { ok: true as const, media };
+  }
+
+  // ==================== AUTH ROUTES ====================
+  app.get('/api/auth/status', async () => {
+    return getAuthStatus(db);
+  });
+
+  app.post('/api/auth/setup', async (req, reply) => {
+    const body = (req.body || {}) as {
+      username?: string;
+      displayName?: string;
+      password?: string;
+      deviceName?: string;
+    };
+    try {
+      const result = setupInitialAdmin(db, {
+        username: body.username || '',
+        displayName: body.displayName,
+        password: body.password || '',
+        deviceName: body.deviceName,
+        userAgent: req.headers['user-agent'] || '',
+        ipAddress: req.ip,
+      });
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error en configuración inicial' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    const rl = loginLimiter.consume(`login:${req.ip}`);
+    if (!rl.allowed) {
+      return reply
+        .code(429)
+        .header('Retry-After', String(rl.retryAfterSec))
+        .send({ error: 'Demasiados intentos de inicio de sesión. Intenta más tarde.' });
+    }
+
+    const body = (req.body || {}) as {
+      username?: string;
+      password?: string;
+      deviceName?: string;
+      deviceType?: string;
+    };
+    try {
+      const result = loginWithCredentials(db, {
+        username: body.username || '',
+        password: body.password || '',
+        deviceName: body.deviceName,
+        deviceType: body.deviceType,
+        userAgent: req.headers['user-agent'] || '',
+        ipAddress: req.ip,
+      });
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Credenciales inválidas';
+      const code = msg.includes('autorización') ? 403 : 401;
+      return reply.code(code).send({ error: msg });
+    }
+  });
+
+  app.get('/api/auth/me', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const streamTicket = createStreamTicket(user.sessionId, user.id);
+    return { user, streamTicket };
+  });
+
+  app.post('/api/auth/logout', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    clearPlaybackHeartbeat(user.sessionId);
+    revokeSession(db, user.sessionId);
+    logActivity(db, user.id, 'logout', 'security', 'Cierre de sesión manual', req.ip);
+    return { ok: true };
+  });
+
+  app.patch('/api/auth/preferences', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const body = (req.body || {}) as {
+      displayName?: string;
+      preferences?: Record<string, unknown>;
+    };
+    const updated = updateUser(db, user.id, {
+      displayName: body.displayName,
+      preferences: body.preferences,
+    });
+    return { user: updated };
+  });
+
+  // ==================== SYSTEM & DASHBOARD ====================
+  app.get('/api/system/dashboard', { preHandler: requireAuth }, async () => {
+    return getRealDashboardStats(db, getRunningPort());
+  });
+
+  app.get('/api/system/diagnostics', { preHandler: requireAdmin }, async () => {
+    const caps = await detectFfmpegCapabilities(true);
+    let sqliteCheck = 'ok';
+    try {
+      const row = db.prepare('PRAGMA quick_check').get() as Record<string, string>;
+      sqliteCheck = Object.values(row)[0] || 'ok';
+    } catch (err) {
+      sqliteCheck = err instanceof Error ? err.message : 'error';
+    }
+
+    const dataDir = path.dirname(getRealDashboardStats(db, getRunningPort()).database.path);
+    const backupsDir = getBackupsDir();
+    let dataWritable = false;
+    try {
+      fs.accessSync(dataDir, fs.constants.W_OK);
+      dataWritable = true;
+    } catch {
+      dataWritable = false;
+    }
+
+    return {
+      timestamp: new Date().toISOString(),
+      node: {
+        version: process.version,
+        platform: os.platform(),
+        arch: os.arch(),
+        pid: process.pid,
+        uptimeSec: Math.floor(process.uptime()),
+      },
+      database: {
+        status: sqliteCheck,
+        writable: dataWritable,
+        path: getRealDashboardStats(db, getRunningPort()).database.path,
+      },
+      ffmpeg: caps,
+      network: {
+        runningPort: getRunningPort(),
+        lanAddresses: detectLanAddresses(getRunningPort()),
+      },
+      storage: getDiskStats(dataDir),
+      backupsDir,
+    };
+  });
+
+  app.get('/api/system/browse-fs', { preHandler: requireAdmin }, async (req, reply) => {
+    const q = (req.query || {}) as { path?: string };
+    const envRoot = process.env.ZY_ALLOWED_MEDIA_ROOT?.trim();
+    const fallbackRoot = envRoot ? path.resolve(envRoot) : os.homedir();
+    const targetRaw = q.path?.trim() || fallbackRoot;
+
+    let resolved: string;
+    try {
+      resolved = sanitizeFolderInput(targetRaw);
+    } catch {
+      return reply.code(400).send({ error: 'Ruta inválida' });
+    }
+
+    if (envRoot && !isPathInsideDirectory(resolved, path.resolve(envRoot))) {
+      return reply.code(403).send({ error: 'Ruta fuera del directorio raíz permitido' });
+    }
+
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      return reply.code(404).send({ error: 'La carpeta no existe' });
+    }
+
+    try {
+      const entries = fs.readdirSync(resolved, { withFileTypes: true });
+      const directories = entries
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+        .map((e) => ({
+          name: e.name,
+          path: path.join(resolved, e.name),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 150);
+
+      const parent = path.dirname(resolved);
+      return {
+        currentPath: resolved,
+        parentPath: parent !== resolved ? parent : null,
+        directories,
+      };
+    } catch {
+      return reply.code(403).send({ error: 'Sin permisos para leer esta carpeta' });
+    }
+  });
+
+  // ==================== LIBRARIES ====================
+  app.get('/api/libraries', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const rows = db.prepare('SELECT * FROM Libraries ORDER BY id ASC').all() as Array<Record<string, unknown>>;
+    return {
+      libraries: rows.filter((r) => canAccessLibrary(user, Number(r.id))),
+      scans: getActiveScanProgress(),
+    };
+  });
+
+  app.post('/api/libraries', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as {
+      name?: string;
+      category?: string;
+      folderPath?: string;
+      autoScan?: boolean;
+      createIfMissing?: boolean;
+    };
+
+    const name = (body.name || '').trim();
+    const category = (body.category || 'Películas').trim();
+    if (!name) return reply.code(400).send({ error: 'El nombre de la biblioteca es obligatorio' });
+    if (!body.folderPath?.trim()) {
+      return reply.code(400).send({ error: 'La ruta de la carpeta es obligatoria' });
+    }
+
+    let folderPath: string;
+    try {
+      folderPath = sanitizeFolderInput(body.folderPath);
+    } catch {
+      return reply.code(400).send({ error: 'Ruta de carpeta inválida' });
+    }
+
+    if (!fs.existsSync(folderPath)) {
+      if (body.createIfMissing) {
+        fs.mkdirSync(folderPath, { recursive: true });
+      } else {
+        return reply.code(400).send({ error: `La carpeta especificada no existe en el servidor: ${folderPath}` });
+      }
+    }
+
+    if (!fs.statSync(folderPath).isDirectory()) {
+      return reply.code(400).send({ error: 'La ruta indicada no es un directorio' });
+    }
+
+    try {
+      const res = db
+        .prepare(
+          `INSERT INTO Libraries (name, category, folder_path, auto_scan)
+           VALUES (?, ?, ?, ?)`
+        )
+        .run(name, category, folderPath, body.autoScan === false ? 0 : 1);
+      const libraryId = Number(res.lastInsertRowid);
+      logActivity(db, req.zyUser!.id, 'library_created', 'libraries', `Biblioteca '${name}' (${folderPath})`, req.ip);
+
+      const scanResult = await scanLibrary(db, libraryId, (p) => wsHub.broadcast('scan_progress', p));
+      const library = db.prepare('SELECT * FROM Libraries WHERE id = ?').get(libraryId);
+      return { library, scan: scanResult };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo crear la biblioteca';
+      return reply.code(400).send({
+        error: msg.includes('UNIQUE') ? 'Ya existe una biblioteca registrada para esa carpeta' : msg,
+      });
+    }
+  });
+
+  app.patch('/api/libraries/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { name?: string; category?: string; autoScan?: boolean };
+    const existing = db.prepare('SELECT id FROM Libraries WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
+
+    if (body.name?.trim()) {
+      db.prepare('UPDATE Libraries SET name = ? WHERE id = ?').run(body.name.trim(), id);
+    }
+    if (body.category?.trim()) {
+      db.prepare('UPDATE Libraries SET category = ? WHERE id = ?').run(body.category.trim(), id);
+    }
+    if (body.autoScan !== undefined) {
+      db.prepare('UPDATE Libraries SET auto_scan = ? WHERE id = ?').run(body.autoScan ? 1 : 0, id);
+    }
+    return { library: db.prepare('SELECT * FROM Libraries WHERE id = ?').get(id) };
+  });
+
+  app.delete('/api/libraries/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const existing = db.prepare('SELECT name FROM Libraries WHERE id = ?').get(id) as { name: string } | undefined;
+    if (!existing) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
+    db.prepare('DELETE FROM Libraries WHERE id = ?').run(id);
+    logActivity(db, req.zyUser!.id, 'library_deleted', 'libraries', `Biblioteca '${existing.name}' eliminada`, req.ip);
+    return { ok: true };
+  });
+
+  app.post('/api/libraries/:id/scan', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    try {
+      const scan = await scanLibrary(db, id, (p) => wsHub.broadcast('scan_progress', p));
+      return { scan };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al escanear' });
+    }
+  });
+
+  // Upload a real media file directly into an authorized library folder
+  app.post('/api/libraries/:id/upload', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const lib = db.prepare('SELECT id, folder_path FROM Libraries WHERE id = ?').get(id) as
+      | { id: number; folder_path: string }
+      | undefined;
+    if (!lib) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
+
+    const body = (req.body || {}) as { fileName?: string; base64Data?: string };
+    const rawName = path.basename((body.fileName || '').trim());
+    if (!rawName || !body.base64Data) {
+      return reply.code(400).send({ error: 'Archivo o nombre inválido' });
+    }
+
+    const cleanName = rawName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const targetPath = path.resolve(lib.folder_path, cleanName);
+    if (!isPathInsideDirectory(targetPath, lib.folder_path)) {
+      return reply.code(403).send({ error: 'Ruta de destino inválida' });
+    }
+
+    const buf = Buffer.from(body.base64Data, 'base64');
+    fs.writeFileSync(targetPath, buf);
+    const scan = await scanLibrary(db, id, (p) => wsHub.broadcast('scan_progress', p));
+    logActivity(db, req.zyUser!.id, 'media_uploaded', 'libraries', `Archivo '${cleanName}' subido`, req.ip);
+    return { ok: true, fileName: cleanName, scan };
+  });
+
+  // ==================== CATALOG & METADATA ====================
+  app.get('/api/catalog/home', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const allLibs = db.prepare('SELECT id FROM Libraries').all() as Array<{ id: number }>;
+    const allowedIds = allLibs.map((l) => l.id).filter((id) => canAccessLibrary(user, id));
+    if (allowedIds.length === 0) {
+      return {
+        continueWatching: [],
+        recentlyAdded: [],
+        mostPlayed: [],
+        favorites: [],
+        myList: [],
+        recommendations: [],
+      };
+    }
+
+    const placeholders = allowedIds.map(() => '?').join(',');
+
+    const continueWatching = db
+      .prepare(
+        `SELECT h.position_sec, h.duration_sec, h.last_played_at,
+                m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.extension, m.duration_sec as total_duration_sec,
+                mv.id as movie_id, mv.title as movie_title,
+                ep.id as episode_id, ep.title as episode_title, ep.season_number, ep.episode_number,
+                sr.id as series_id, sr.title as series_title
+         FROM PlaybackHistory h
+         JOIN MediaFiles m ON m.id = h.media_file_id
+         LEFT JOIN Movies mv ON mv.media_file_id = m.id
+         LEFT JOIN Episodes ep ON ep.media_file_id = m.id
+         LEFT JOIN Series sr ON sr.id = ep.series_id
+         WHERE h.user_id = ? AND h.completed = 0 AND h.position_sec > 0 AND m.is_missing = 0 AND m.library_id IN (${placeholders})
+         ORDER BY h.last_played_at DESC
+         LIMIT 12`
+      )
+      .all(user.id, ...allowedIds);
+
+    const recentlyAdded = db
+      .prepare(
+        `SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec, m.width, m.height, m.size_bytes, m.thumbnail_path, m.created_at,
+                mv.id as movie_id, mv.title as movie_title, mv.year as movie_year, mv.resolution,
+                ep.id as episode_id, ep.title as episode_title, ep.season_number, ep.episode_number,
+                sr.id as series_id, sr.title as series_title
+         FROM MediaFiles m
+         LEFT JOIN Movies mv ON mv.media_file_id = m.id
+         LEFT JOIN Episodes ep ON ep.media_file_id = m.id
+         LEFT JOIN Series sr ON sr.id = ep.series_id
+         WHERE m.is_missing = 0 AND m.library_id IN (${placeholders})
+         ORDER BY m.created_at DESC
+         LIMIT 16`
+      )
+      .all(...allowedIds);
+
+    const mostPlayed = db
+      .prepare(
+        `SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec, m.play_count, m.thumbnail_path,
+                mv.id as movie_id, mv.title as movie_title,
+                sr.title as series_title, ep.season_number, ep.episode_number
+         FROM MediaFiles m
+         LEFT JOIN Movies mv ON mv.media_file_id = m.id
+         LEFT JOIN Episodes ep ON ep.media_file_id = m.id
+         LEFT JOIN Series sr ON sr.id = ep.series_id
+         WHERE m.is_missing = 0 AND m.play_count > 0 AND m.library_id IN (${placeholders})
+         ORDER BY m.play_count DESC
+         LIMIT 12`
+      )
+      .all(...allowedIds);
+
+    const favorites = db
+      .prepare(
+        `SELECT f.target_type, f.target_id,
+                m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.duration_sec,
+                mv.title as movie_title, sr.title as series_title
+         FROM Favorites f
+         LEFT JOIN MediaFiles m ON f.target_type = 'media' AND m.id = f.target_id
+         LEFT JOIN Movies mv ON (f.target_type = 'movie' AND mv.id = f.target_id) OR (mv.media_file_id = m.id)
+         LEFT JOIN Series sr ON f.target_type = 'series' AND sr.id = f.target_id
+         WHERE f.user_id = ?
+         ORDER BY f.created_at DESC`
+      )
+      .all(user.id);
+
+    const myList = db
+      .prepare(
+        `SELECT ml.target_type, ml.target_id,
+                m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.duration_sec,
+                mv.title as movie_title, sr.title as series_title
+         FROM MyList ml
+         LEFT JOIN MediaFiles m ON ml.target_type = 'media' AND m.id = ml.target_id
+         LEFT JOIN Movies mv ON (ml.target_type = 'movie' AND mv.id = ml.target_id) OR (mv.media_file_id = m.id)
+         LEFT JOIN Series sr ON ml.target_type = 'series' AND sr.id = ml.target_id
+         WHERE ml.user_id = ?
+         ORDER BY ml.created_at DESC`
+      )
+      .all(user.id);
+
+    // Recommendations purely derived from items actually inside user's authorized library
+    const recommendations = db
+      .prepare(
+        `SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec, m.thumbnail_path,
+                mv.id as movie_id, mv.title as movie_title, mv.year as movie_year, mv.genres_json
+         FROM MediaFiles m
+         LEFT JOIN Movies mv ON mv.media_file_id = m.id
+         WHERE m.is_missing = 0 AND m.library_id IN (${placeholders})
+           AND m.id NOT IN (SELECT COALESCE(media_file_id, -1) FROM PlaybackHistory WHERE user_id = ? AND completed = 1)
+         ORDER BY m.play_count DESC, m.created_at DESC
+         LIMIT 10`
+      )
+      .all(...allowedIds, user.id);
+
+    return { continueWatching, recentlyAdded, mostPlayed, favorites, myList, recommendations };
+  });
+
+  app.get('/api/catalog/movies', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const q = ((req.query as { q?: string }).q || '').trim().toLowerCase();
+    const rows = db
+      .prepare(
+        `SELECT mv.*, m.library_id, m.file_name, m.size_bytes, m.width, m.height, m.video_codec, m.audio_codec,
+                m.extension, m.thumbnail_path, m.subtitles_json, m.play_count as media_play_count,
+                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'media' AND f.target_id = m.id) as is_favorite,
+                (SELECT 1 FROM MyList ml WHERE ml.user_id = ? AND ml.target_type = 'media' AND ml.target_id = m.id) as in_my_list
+         FROM Movies mv
+         JOIN MediaFiles m ON m.id = mv.media_file_id
+         WHERE m.is_missing = 0
+         ORDER BY mv.title ASC`
+      )
+      .all(user.id, user.id) as Array<Record<string, unknown>>;
+
+    const filtered = rows.filter((r) => {
+      if (!canAccessLibrary(user, Number(r.library_id))) return false;
+      if (q && !String(r.title).toLowerCase().includes(q) && !String(r.genres_json).toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+    return { movies: filtered };
+  });
+
+  app.patch('/api/catalog/movies/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as {
+      title?: string;
+      originalTitle?: string;
+      overview?: string;
+      year?: number | null;
+      rating?: string;
+      genres?: string[];
+    };
+    const existing = db.prepare('SELECT id FROM Movies WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Película no encontrada' });
+
+    db.prepare(
+      `UPDATE Movies
+       SET title = COALESCE(?, title),
+           original_title = COALESCE(?, original_title),
+           overview = COALESCE(?, overview),
+           year = ?,
+           rating = COALESCE(?, rating),
+           genres_json = COALESCE(?, genres_json)
+       WHERE id = ?`
+    ).run(
+      body.title?.trim() || null,
+      body.originalTitle?.trim() || null,
+      body.overview !== undefined ? body.overview : null,
+      body.year !== undefined ? body.year : null,
+      body.rating !== undefined ? body.rating : null,
+      body.genres ? JSON.stringify(body.genres) : null,
+      id
+    );
+    return { movie: db.prepare('SELECT * FROM Movies WHERE id = ?').get(id) };
+  });
+
+  app.get('/api/catalog/series', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const rows = db
+      .prepare(
+        `SELECT s.*,
+                (SELECT COUNT(*) FROM Seasons se WHERE se.series_id = s.id) as season_count,
+                (SELECT COUNT(*) FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id WHERE ep.series_id = s.id AND m.is_missing = 0) as episode_count
+         FROM Series s
+         ORDER BY s.title ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    return { series: rows.filter((r) => canAccessLibrary(user, Number(r.library_id))) };
+  });
+
+  app.get('/api/catalog/series/:id', { preHandler: requireAuth }, async (req, reply) => {
+    const user = req.zyUser!;
+    const id = Number((req.params as { id: string }).id);
+    const series = db.prepare('SELECT * FROM Series WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!series) return reply.code(404).send({ error: 'Serie no encontrada' });
+    if (!canAccessLibrary(user, Number(series.library_id))) {
+      return reply.code(403).send({ error: 'Acceso denegado a esta biblioteca' });
+    }
+
+    const seasons = db
+      .prepare('SELECT * FROM Seasons WHERE series_id = ? ORDER BY season_number ASC')
+      .all(id);
+    const episodes = db
+      .prepare(
+        `SELECT ep.*, m.file_name, m.size_bytes, m.width, m.height, m.extension, m.video_codec, m.audio_codec,
+                m.thumbnail_path, m.subtitles_json,
+                (SELECT position_sec FROM PlaybackHistory h WHERE h.user_id = ? AND h.media_file_id = m.id ORDER BY h.last_played_at DESC LIMIT 1) as position_sec
+         FROM Episodes ep
+         JOIN MediaFiles m ON m.id = ep.media_file_id
+         WHERE ep.series_id = ? AND m.is_missing = 0
+         ORDER BY ep.season_number ASC, ep.episode_number ASC`
+      )
+      .all(user.id, id);
+
+    return { series, seasons, episodes };
+  });
+
+  app.patch('/api/catalog/series/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { title?: string; overview?: string; year?: number | null; genres?: string[] };
+    const existing = db.prepare('SELECT id FROM Series WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Serie no encontrada' });
+
+    db.prepare(
+      `UPDATE Series
+       SET title = COALESCE(?, title),
+           overview = COALESCE(?, overview),
+           year = ?,
+           genres_json = COALESCE(?, genres_json)
+       WHERE id = ?`
+    ).run(
+      body.title?.trim() || null,
+      body.overview !== undefined ? body.overview : null,
+      body.year !== undefined ? body.year : null,
+      body.genres ? JSON.stringify(body.genres) : null,
+      id
+    );
+    return { series: db.prepare('SELECT * FROM Series WHERE id = ?').get(id) };
+  });
+
+  app.get('/api/catalog/media', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const q = (req.query as { type?: string; libraryId?: string; q?: string; page?: string; limit?: string });
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 60));
+    const offset = (Math.max(1, Number(q.page) || 1) - 1) * limit;
+    const search = (q.q || '').trim().toLowerCase();
+
+    const rows = db
+      .prepare(
+        `SELECT m.*, l.name as library_name, l.category as library_category,
+                mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
+                ep.title as episode_title, ep.season_number, ep.episode_number, sr.title as series_title,
+                (SELECT position_sec FROM PlaybackHistory h WHERE h.user_id = ? AND h.media_file_id = m.id ORDER BY h.last_played_at DESC LIMIT 1) as position_sec,
+                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'media' AND f.target_id = m.id) as is_favorite,
+                (SELECT 1 FROM MyList ml WHERE ml.user_id = ? AND ml.target_type = 'media' AND ml.target_id = m.id) as in_my_list
+         FROM MediaFiles m
+         JOIN Libraries l ON l.id = m.library_id
+         LEFT JOIN Movies mv ON mv.media_file_id = m.id
+         LEFT JOIN Episodes ep ON ep.media_file_id = m.id
+         LEFT JOIN Series sr ON sr.id = ep.series_id
+         WHERE m.is_missing = 0
+         ORDER BY m.created_at DESC`
+      )
+      .all(user.id, user.id, user.id) as Array<Record<string, unknown>>;
+
+    const filtered = rows.filter((r) => {
+      if (!canAccessLibrary(user, Number(r.library_id))) return false;
+      if (q.type && q.type !== 'all' && r.media_type !== q.type) return false;
+      if (q.libraryId && Number(r.library_id) !== Number(q.libraryId)) return false;
+      if (search) {
+        const hay = `${r.file_name} ${r.movie_title || ''} ${r.series_title || ''} ${r.episode_title || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    return {
+      total: filtered.length,
+      items: filtered.slice(offset, offset + limit),
+    };
+  });
+
+  app.get('/api/catalog/media/:id', { preHandler: requireAuth }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const check = assertMediaFileAccessible(req.zyUser!, id);
+    if (!check.ok) return reply.code(check.code).send({ error: check.error });
+
+    const movie = db.prepare('SELECT * FROM Movies WHERE media_file_id = ?').get(id);
+    const episode = db
+      .prepare(
+        `SELECT ep.*, sr.title as series_title
+         FROM Episodes ep JOIN Series sr ON sr.id = ep.series_id
+         WHERE ep.media_file_id = ?`
+      )
+      .get(id) as Record<string, unknown> | undefined;
+
+    let nextEpisode: Record<string, unknown> | null = null;
+    let prevEpisode: Record<string, unknown> | null = null;
+    if (episode) {
+      const siblingEpisodes = db
+        .prepare(
+          `SELECT ep.id, ep.media_file_id, ep.season_number, ep.episode_number, ep.title
+           FROM Episodes ep
+           JOIN MediaFiles m ON m.id = ep.media_file_id
+           WHERE ep.series_id = ? AND m.is_missing = 0
+           ORDER BY ep.season_number ASC, ep.episode_number ASC`
+        )
+        .all(Number(episode.series_id)) as Array<Record<string, unknown>>;
+      const idx = siblingEpisodes.findIndex((e) => Number(e.media_file_id) === id);
+      if (idx > 0) prevEpisode = siblingEpisodes[idx - 1];
+      if (idx >= 0 && idx < siblingEpisodes.length - 1) nextEpisode = siblingEpisodes[idx + 1];
+    }
+
+    const history = db
+      .prepare('SELECT position_sec, duration_sec, completed FROM PlaybackHistory WHERE user_id = ? AND media_file_id = ? ORDER BY last_played_at DESC LIMIT 1')
+      .get(req.zyUser!.id, id);
+
+    const fav = db
+      .prepare("SELECT 1 FROM Favorites WHERE user_id = ? AND target_type = 'media' AND target_id = ?")
+      .get(req.zyUser!.id, id);
+    const myList = db
+      .prepare("SELECT 1 FROM MyList WHERE user_id = ? AND target_type = 'media' AND target_id = ?")
+      .get(req.zyUser!.id, id);
+
+    const nativePlayable = isBrowserNativelyCompatible(
+      String(check.media.extension),
+      String(check.media.video_codec),
+      String(check.media.audio_codec)
+    );
+
+    return {
+      media: check.media,
+      movie,
+      episode,
+      nextEpisode,
+      prevEpisode,
+      history,
+      isFavorite: Boolean(fav),
+      inMyList: Boolean(myList),
+      nativePlayable,
+    };
+  });
+
+  app.post('/api/user/favorites', { preHandler: requireAuth }, async (req) => {
+    const body = (req.body || {}) as { targetType: string; targetId: number };
+    const existing = db
+      .prepare('SELECT id FROM Favorites WHERE user_id = ? AND target_type = ? AND target_id = ?')
+      .get(req.zyUser!.id, body.targetType, body.targetId) as { id: number } | undefined;
+
+    if (existing) {
+      db.prepare('DELETE FROM Favorites WHERE id = ?').run(existing.id);
+      return { active: false };
+    }
+    db.prepare('INSERT INTO Favorites (user_id, target_type, target_id) VALUES (?, ?, ?)').run(
+      req.zyUser!.id,
+      body.targetType,
+      body.targetId
+    );
+    return { active: true };
+  });
+
+  app.post('/api/user/mylist', { preHandler: requireAuth }, async (req) => {
+    const body = (req.body || {}) as { targetType: string; targetId: number };
+    const existing = db
+      .prepare('SELECT id FROM MyList WHERE user_id = ? AND target_type = ? AND target_id = ?')
+      .get(req.zyUser!.id, body.targetType, body.targetId) as { id: number } | undefined;
+
+    if (existing) {
+      db.prepare('DELETE FROM MyList WHERE id = ?').run(existing.id);
+      return { active: false };
+    }
+    db.prepare('INSERT INTO MyList (user_id, target_type, target_id) VALUES (?, ?, ?)').run(
+      req.zyUser!.id,
+      body.targetType,
+      body.targetId
+    );
+    return { active: true };
+  });
+
+  app.post('/api/playback/progress', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const body = (req.body || {}) as {
+      mediaFileId?: number;
+      channelId?: number;
+      positionSec?: number;
+      durationSec?: number;
+      completed?: boolean;
+      title?: string;
+      mode?: string;
+    };
+
+    if (body.mediaFileId) {
+      const existing = db
+        .prepare('SELECT id FROM PlaybackHistory WHERE user_id = ? AND media_file_id = ?')
+        .get(user.id, body.mediaFileId) as { id: number } | undefined;
+
+      const isCompleted =
+        body.completed ||
+        (body.durationSec && body.durationSec > 10 && (body.positionSec || 0) / body.durationSec > 0.92);
+
+      if (existing) {
+        db.prepare(
+          `UPDATE PlaybackHistory
+           SET position_sec = ?, duration_sec = ?, completed = ?, last_played_at = datetime('now')
+           WHERE id = ?`
+        ).run(body.positionSec || 0, body.durationSec || 0, isCompleted ? 1 : 0, existing.id);
+      } else {
+        db.prepare(
+          `INSERT INTO PlaybackHistory (user_id, media_file_id, position_sec, duration_sec, completed)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(user.id, body.mediaFileId, body.positionSec || 0, body.durationSec || 0, isCompleted ? 1 : 0);
+
+        db.prepare('UPDATE MediaFiles SET play_count = play_count + 1 WHERE id = ?').run(body.mediaFileId);
+        db.prepare('UPDATE Movies SET play_count = play_count + 1 WHERE media_file_id = ?').run(body.mediaFileId);
+        db.prepare('UPDATE Episodes SET play_count = play_count + 1 WHERE media_file_id = ?').run(body.mediaFileId);
+      }
+
+      registerPlaybackHeartbeat({
+        sessionId: user.sessionId,
+        userId: user.id,
+        username: user.username,
+        itemType: 'media',
+        itemId: body.mediaFileId,
+        title: body.title || `Media #${body.mediaFileId}`,
+        mode: body.mode || 'Direct Play',
+      });
+    } else if (body.channelId) {
+      const existingCh = db
+        .prepare('SELECT id FROM PlaybackHistory WHERE user_id = ? AND channel_id = ?')
+        .get(user.id, body.channelId) as { id: number } | undefined;
+
+      if (existingCh) {
+        db.prepare("UPDATE PlaybackHistory SET last_played_at = datetime('now') WHERE id = ?").run(existingCh.id);
+      } else {
+        db.prepare('INSERT INTO PlaybackHistory (user_id, channel_id) VALUES (?, ?)').run(
+          user.id,
+          body.channelId
+        );
+      }
+      db.prepare("UPDATE TVChannels SET play_count = play_count + 1, last_played_at = datetime('now') WHERE id = ?").run(
+        body.channelId
+      );
+
+      registerPlaybackHeartbeat({
+        sessionId: user.sessionId,
+        userId: user.id,
+        username: user.username,
+        itemType: 'livetv',
+        itemId: body.channelId,
+        title: body.title || `Canal #${body.channelId}`,
+        mode: body.mode || 'HLS Live',
+      });
+    }
+
+    return { ok: true };
+  });
+
+  app.post('/api/playback/stop', { preHandler: requireAuth }, async (req) => {
+    const body = (req.body || {}) as { itemType?: string; itemId?: number };
+    clearPlaybackHeartbeat(req.zyUser!.sessionId, body.itemType, body.itemId);
+    return { ok: true };
+  });
+
+  // ==================== STREAMING, SUBTITLES & TRANSCODING ====================
+  app.get('/api/stream/:mediaId', async (req, reply) => {
+    const user = authenticateRequest(req, true);
+    if (!user) return reply.code(401).send({ error: 'Token de streaming inválido o expirado' });
+
+    const mediaId = Number((req.params as { mediaId: string }).mediaId);
+    const check = assertMediaFileAccessible(user, mediaId);
+    if (!check.ok) return reply.code(check.code).send({ error: check.error });
+
+    const q = (req.query || {}) as { mode?: string; quality?: string; start?: string };
+    const filePath = String(check.media.file_path);
+    const mimeType = String(check.media.mime_type || getMimeTypeForExt(String(check.media.extension)));
+
+    if (q.mode === 'transcode' || q.mode === 'direct_stream') {
+      return streamTranscodedMedia(db, reply, {
+        mediaId,
+        title: String(check.media.file_name),
+        filePath,
+        quality: q.quality || '720p',
+        startSec: Number(q.start || 0) || 0,
+        mode: q.mode,
+      });
+    }
+
+    return streamFileWithRange(req, reply, filePath, mimeType);
+  });
+
+  app.get('/api/media/:mediaId/subtitles/:subIndex', async (req, reply) => {
+    const user = authenticateRequest(req, true);
+    if (!user) return reply.code(401).send({ error: 'No autorizado' });
+
+    const params = req.params as { mediaId: string; subIndex: string };
+    const mediaId = Number(params.mediaId);
+    const subIndex = Number(params.subIndex);
+
+    const check = assertMediaFileAccessible(user, mediaId);
+    if (!check.ok) return reply.code(check.code).send({ error: check.error });
+
+    const subs = JSON.parse(String(check.media.subtitles_json || '[]')) as Array<{ path: string }>;
+    const sub = subs[subIndex];
+    if (!sub || !isPathInsideAnyDirectory(sub.path, getAuthorizedLibraryDirs()) || !fs.existsSync(sub.path)) {
+      return reply.code(404).send({ error: 'Subtítulo no encontrado' });
+    }
+
+    const raw = fs.readFileSync(sub.path, 'utf8');
+    const vtt = sub.path.toLowerCase().endsWith('.srt') ? convertSrtToVtt(raw) : raw;
+    reply.header('Content-Type', 'text/vtt; charset=utf-8');
+    return reply.send(vtt);
+  });
+
+  app.get('/api/thumbnails/:mediaId', async (req, reply) => {
+    const user = authenticateRequest(req, true);
+    if (!user) return reply.code(401).send({ error: 'No autorizado' });
+
+    const mediaId = Number((req.params as { mediaId: string }).mediaId);
+    const check = assertMediaFileAccessible(user, mediaId);
+    if (!check.ok) return reply.code(check.code).send({ error: check.error });
+
+    const thumbPath = String(check.media.thumbnail_path || '');
+    const thumbsDir = getThumbnailsDir();
+    if (!thumbPath || !isPathInsideDirectory(thumbPath, thumbsDir) || !fs.existsSync(thumbPath)) {
+      return reply.code(404).send({ error: 'Miniatura no disponible' });
+    }
+
+    reply.header('Content-Type', 'image/jpeg');
+    reply.header('Cache-Control', 'private, max-age=86400');
+    return reply.send(fs.createReadStream(thumbPath));
+  });
+
+  app.get('/api/transcoding/status', { preHandler: requireAdmin }, async () => {
+    const caps = await detectFfmpegCapabilities();
+    return {
+      capabilities: caps,
+      status: getTranscodeStatus(),
+    };
+  });
+
+  app.delete('/api/transcoding/jobs/:jobId', { preHandler: requireAdmin }, async (req) => {
+    const jobId = (req.params as { jobId: string }).jobId;
+    return { stopped: stopTranscodeJob(jobId) };
+  });
+
+  // ==================== ZY LIVE TV ====================
+  app.get('/api/livetv/playlists', { preHandler: requireAuth }, async () => {
+    const playlists = db
+      .prepare('SELECT id, name, source_type, source_url, is_active, channel_count, last_updated_at, last_error, created_at FROM Playlists ORDER BY id DESC')
+      .all();
+    return { playlists };
+  });
+
+  app.post('/api/livetv/playlists', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as {
+      name?: string;
+      sourceType?: 'url_m3u' | 'url_m3u8' | 'file_m3u' | 'file_m3u8' | 'pasted';
+      sourceUrl?: string;
+      rawContent?: string;
+    };
+    try {
+      const created = await createOrImportPlaylist(db, {
+        name: body.name || '',
+        sourceType: body.sourceType || 'pasted',
+        sourceUrl: body.sourceUrl,
+        rawContent: body.rawContent,
+      });
+      logActivity(
+        db,
+        req.zyUser!.id,
+        'playlist_imported',
+        'livetv',
+        `Lista '${created.name}' importada (${created.channelCount} canales)`,
+        req.ip
+      );
+      return { playlist: created };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al importar lista' });
+    }
+  });
+
+  app.patch('/api/livetv/playlists/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { name?: string; isActive?: boolean; sourceUrl?: string };
+    const existing = db.prepare('SELECT id FROM Playlists WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Lista no encontrada' });
+
+    if (body.name?.trim()) db.prepare('UPDATE Playlists SET name = ? WHERE id = ?').run(body.name.trim(), id);
+    if (body.sourceUrl !== undefined) db.prepare('UPDATE Playlists SET source_url = ? WHERE id = ?').run(body.sourceUrl.trim(), id);
+    if (body.isActive !== undefined) db.prepare('UPDATE Playlists SET is_active = ? WHERE id = ?').run(body.isActive ? 1 : 0, id);
+
+    return { playlist: db.prepare('SELECT id, name, source_type, source_url, is_active, channel_count, last_updated_at, last_error FROM Playlists WHERE id = ?').get(id) };
+  });
+
+  app.post('/api/livetv/playlists/:id/refresh', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    try {
+      const updated = await refreshPlaylist(db, id);
+      return { playlist: updated };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al actualizar lista' });
+    }
+  });
+
+  app.delete('/api/livetv/playlists/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const existing = db.prepare('SELECT name FROM Playlists WHERE id = ?').get(id) as { name: string } | undefined;
+    if (!existing) return reply.code(404).send({ error: 'Lista no encontrada' });
+    db.prepare('DELETE FROM Playlists WHERE id = ?').run(id);
+    logActivity(db, req.zyUser!.id, 'playlist_deleted', 'livetv', `Lista '${existing.name}' eliminada`, req.ip);
+    return { ok: true };
+  });
+
+  app.get('/api/livetv/categories', { preHandler: requireAuth }, async () => {
+    const categories = db
+      .prepare(
+        `SELECT c.*,
+                (SELECT COUNT(*) FROM TVChannels ch JOIN Playlists p ON p.id = ch.playlist_id
+                 WHERE ch.category_id = c.id AND ch.is_active = 1 AND p.is_active = 1) as channel_count
+         FROM TVCategories c
+         ORDER BY c.sort_order ASC, c.name ASC`
+      )
+      .all();
+    return { categories };
+  });
+
+  app.post('/api/livetv/categories', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as { name?: string };
+    const name = (body.name || '').trim();
+    if (!name) return reply.code(400).send({ error: 'Nombre de categoría obligatorio' });
+    const slug = name
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-');
+    try {
+      const res = db
+        .prepare('INSERT INTO TVCategories (name, slug, sort_order, is_custom) VALUES (?, ?, 50, 1)')
+        .run(name, slug);
+      return { category: db.prepare('SELECT * FROM TVCategories WHERE id = ?').get(Number(res.lastInsertRowid)) };
+    } catch {
+      return reply.code(400).send({ error: 'La categoría ya existe' });
+    }
+  });
+
+  app.patch('/api/livetv/categories/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { name?: string };
+    if (!body.name?.trim()) return reply.code(400).send({ error: 'Nombre inválido' });
+    db.prepare('UPDATE TVCategories SET name = ? WHERE id = ?').run(body.name.trim(), id);
+    db.prepare('UPDATE TVChannels SET group_title = ? WHERE category_id = ?').run(body.name.trim(), id);
+    return { category: db.prepare('SELECT * FROM TVCategories WHERE id = ?').get(id) };
+  });
+
+  app.delete('/api/livetv/categories/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const cat = db.prepare('SELECT is_custom FROM TVCategories WHERE id = ?').get(id) as
+      | { is_custom: number }
+      | undefined;
+    if (!cat) return reply.code(404).send({ error: 'Categoría no encontrada' });
+    if (cat.is_custom === 0) return reply.code(400).send({ error: 'Las categorías base no se eliminan' });
+    db.prepare('DELETE FROM TVCategories WHERE id = ?').run(id);
+    return { ok: true };
+  });
+
+  app.get('/api/livetv/channels', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const q = (req.query as {
+      categoryId?: string;
+      playlistId?: string;
+      q?: string;
+      favoritesOnly?: string;
+      includeInactive?: string;
+    });
+
+    const rows = db
+      .prepare(
+        `SELECT ch.*, cat.name as category_name, p.name as playlist_name, p.is_active as playlist_active,
+                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'channel' AND f.target_id = ch.id) as is_favorite
+         FROM TVChannels ch
+         JOIN Playlists p ON p.id = ch.playlist_id
+         LEFT JOIN TVCategories cat ON cat.id = ch.category_id
+         ORDER BY ch.id ASC`
+      )
+      .all(user.id) as Array<Record<string, unknown>>;
+
+    const search = (q.q || '').trim().toLowerCase();
+    const filtered = rows.filter((ch) => {
+      if (q.includeInactive !== '1' && (Number(ch.is_active) === 0 || Number(ch.playlist_active) === 0)) {
+        return false;
+      }
+      if (q.categoryId && Number(ch.category_id) !== Number(q.categoryId)) return false;
+      if (q.playlistId && Number(ch.playlist_id) !== Number(q.playlistId)) return false;
+      if (q.favoritesOnly === '1' && Number(ch.is_favorite) !== 1) return false;
+      if (search && !String(ch.name).toLowerCase().includes(search) && !String(ch.group_title).toLowerCase().includes(search)) {
+        return false;
+      }
+      return true;
+    });
+
+    const recentChannels = db
+      .prepare(
+        `SELECT ch.*, cat.name as category_name
+         FROM PlaybackHistory h
+         JOIN TVChannels ch ON ch.id = h.channel_id
+         JOIN Playlists p ON p.id = ch.playlist_id
+         LEFT JOIN TVCategories cat ON cat.id = ch.category_id
+         WHERE h.user_id = ? AND h.channel_id IS NOT NULL AND ch.is_active = 1 AND p.is_active = 1
+         ORDER BY h.last_played_at DESC
+         LIMIT 10`
+      )
+      .all(user.id);
+
+    return { channels: filtered, recentChannels };
+  });
+
+  app.patch('/api/livetv/channels/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as {
+      name?: string;
+      categoryId?: number;
+      useProxy?: boolean;
+      isActive?: boolean;
+      tvgLogo?: string;
+    };
+    const existing = db.prepare('SELECT id FROM TVChannels WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Canal no encontrado' });
+
+    if (body.name?.trim()) db.prepare('UPDATE TVChannels SET name = ? WHERE id = ?').run(body.name.trim(), id);
+    if (body.categoryId !== undefined) {
+      const cat = db.prepare('SELECT name FROM TVCategories WHERE id = ?').get(body.categoryId) as
+        | { name: string }
+        | undefined;
+      db.prepare('UPDATE TVChannels SET category_id = ?, group_title = COALESCE(?, group_title) WHERE id = ?').run(
+        body.categoryId,
+        cat?.name || null,
+        id
+      );
+    }
+    if (body.useProxy !== undefined) db.prepare('UPDATE TVChannels SET use_proxy = ? WHERE id = ?').run(body.useProxy ? 1 : 0, id);
+    if (body.isActive !== undefined) db.prepare('UPDATE TVChannels SET is_active = ? WHERE id = ?').run(body.isActive ? 1 : 0, id);
+    if (body.tvgLogo !== undefined) db.prepare('UPDATE TVChannels SET tvg_logo = ? WHERE id = ?').run(body.tvgLogo.trim(), id);
+
+    return { channel: db.prepare('SELECT * FROM TVChannels WHERE id = ?').get(id) };
+  });
+
+  app.delete('/api/livetv/channels/:id', { preHandler: requireAdmin }, async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    db.prepare('DELETE FROM TVChannels WHERE id = ?').run(id);
+    return { ok: true };
+  });
+
+  app.get('/api/livetv/proxy', async (req, reply) => {
+    const rl = proxyLimiter.consume(`proxy:${req.ip}`);
+    if (!rl.allowed) {
+      return reply.code(429).send({ error: 'Límite de solicitudes del proxy HLS excedido' });
+    }
+
+    const user = authenticateRequest(req, true);
+    if (!user) return reply.code(401).send({ error: 'No autorizado para usar el proxy HLS' });
+
+    const q = (req.query || {}) as { channelId?: string; url?: string; st?: string };
+    const channelId = Number(q.channelId);
+    if (!channelId) return reply.code(400).send({ error: 'channelId requerido' });
+
+    const ticket = q.st || createStreamTicket(user.sessionId, user.id);
+    return proxyHlsResource(db, reply, {
+      channelId,
+      targetUrl: q.url,
+      streamTicket: ticket,
+    });
+  });
+
+  // ==================== ADMIN: USERS, DEVICES, SESSIONS, SETTINGS, LOGS, BACKUPS ====================
+  app.get('/api/admin/roles', { preHandler: requireAdmin }, async () => {
+    return { roles: listRoles(db) };
+  });
+
+  app.get('/api/admin/users', { preHandler: requireAdmin }, async () => {
+    return { users: listUsers(db) };
+  });
+
+  app.post('/api/admin/users', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as {
+      username?: string;
+      displayName?: string;
+      password?: string;
+      roleName?: string;
+      allowedLibraryIds?: number[];
+    };
+    try {
+      const created = createUser(db, {
+        username: body.username || '',
+        displayName: body.displayName || '',
+        password: body.password || '',
+        roleName: body.roleName || 'Usuario',
+        allowedLibraryIds: body.allowedLibraryIds,
+      });
+      logActivity(db, req.zyUser!.id, 'user_created', 'security', `Usuario '${created.username}' creado`, req.ip);
+      return { user: created };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al crear usuario' });
+    }
+  });
+
+  app.patch('/api/admin/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as {
+      displayName?: string;
+      password?: string;
+      roleName?: string;
+      isBlocked?: boolean;
+      allowedLibraryIds?: number[];
+    };
+    try {
+      const updated = updateUser(db, id, body);
+      logActivity(db, req.zyUser!.id, 'user_updated', 'security', `Usuario #${id} actualizado`, req.ip);
+      return { user: updated };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al actualizar usuario' });
+    }
+  });
+
+  app.delete('/api/admin/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    try {
+      deleteUser(db, id, req.zyUser!.id);
+      logActivity(db, req.zyUser!.id, 'user_deleted', 'security', `Usuario #${id} eliminado`, req.ip);
+      return { ok: true };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al eliminar usuario' });
+    }
+  });
+
+  app.get('/api/admin/devices', { preHandler: requireAdmin }, async () => {
+    return { devices: listDevices(db) };
+  });
+
+  app.patch('/api/admin/devices/:id', { preHandler: requireAdmin }, async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { isAuthorized?: boolean; deviceName?: string };
+    if (body.isAuthorized !== undefined) {
+      setDeviceAuthorization(db, id, body.isAuthorized);
+    }
+    if (body.deviceName?.trim()) {
+      db.prepare('UPDATE Devices SET device_name = ? WHERE id = ?').run(body.deviceName.trim(), id);
+    }
+    return { ok: true };
+  });
+
+  app.delete('/api/admin/devices/:id', { preHandler: requireAdmin }, async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    deleteDevice(db, id);
+    return { ok: true };
+  });
+
+  app.get('/api/admin/sessions', { preHandler: requireAdmin }, async () => {
+    return { sessions: listActiveSessions(db) };
+  });
+
+  app.delete('/api/admin/sessions/:id', { preHandler: requireAdmin }, async (req) => {
+    const sessionId = (req.params as { id: string }).id;
+    revokeSession(db, sessionId);
+    logActivity(db, req.zyUser!.id, 'session_revoked', 'security', `Sesión ${sessionId} revocada`, req.ip);
+    return { ok: true };
+  });
+
+  app.get('/api/admin/settings', { preHandler: requireAdmin }, async () => {
+    return { settings: getAllSettings(db) };
+  });
+
+  app.patch('/api/admin/settings', { preHandler: requireAdmin }, async (req) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const allowedKeys = [
+      'serverName',
+      'configuredPort',
+      'requireDeviceApproval',
+      'transcodeMode',
+      'transcodeMaxConcurrent',
+      'transcodeDefaultQuality',
+      'transcodeHwAccel',
+      'metadataAgent',
+      'hlsProxyEnabled',
+      'authorizedProxyOrigins',
+      'authorizedLocalHosts',
+      'localOnlyBind',
+    ];
+    for (const key of allowedKeys) {
+      if (body[key] !== undefined) {
+        setSetting(db, key, body[key]);
+      }
+    }
+    logActivity(db, req.zyUser!.id, 'settings_updated', 'system', 'Configuración del servidor actualizada', req.ip);
+    return { settings: getAllSettings(db) };
+  });
+
+  app.get('/api/admin/logs', { preHandler: requireAdmin }, async (req) => {
+    const limit = Math.min(250, Number((req.query as { limit?: string }).limit) || 100);
+    const logs = db
+      .prepare(
+        `SELECT l.*, u.username
+         FROM ActivityLogs l
+         LEFT JOIN Users u ON u.id = l.user_id
+         ORDER BY l.id DESC
+         LIMIT ?`
+      )
+      .all(limit);
+    return { logs };
+  });
+
+  app.get('/api/admin/backups', { preHandler: requireAdmin }, async () => {
+    const dir = getBackupsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const files = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.db'))
+      .map((filename) => {
+        const full = path.join(dir, filename);
+        const stat = fs.statSync(full);
+        return {
+          filename,
+          sizeBytes: stat.size,
+          createdAt: stat.mtime.toISOString(),
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { backups: files };
+  });
+
+  app.post('/api/admin/backups', { preHandler: requireAdmin }, async (req) => {
+    const created = await createDatabaseBackup(db);
+    logActivity(db, req.zyUser!.id, 'backup_created', 'database', `Copia ${created.filename} generada`, req.ip);
+    return { backup: created };
+  });
+
+  app.get('/api/admin/backups/:filename/download', async (req, reply) => {
+    const user = authenticateRequest(req, true);
+    if (!user || (!user.permissions.admin && user.roleName !== 'Administrador')) {
+      return reply.code(403).send({ error: 'No autorizado' });
+    }
+    const filename = path.basename((req.params as { filename: string }).filename);
+    const backupsDir = getBackupsDir();
+    const full = path.resolve(backupsDir, filename);
+    if (!isPathInsideDirectory(full, backupsDir) || !fs.existsSync(full)) {
+      return reply.code(404).send({ error: 'Copia de seguridad no encontrada' });
+    }
+    reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+    reply.header('Content-Type', 'application/octet-stream');
+    return reply.send(fs.createReadStream(full));
+  });
+
+  app.delete('/api/admin/backups/:filename', { preHandler: requireAdmin }, async (req, reply) => {
+    const filename = path.basename((req.params as { filename: string }).filename);
+    const backupsDir = getBackupsDir();
+    const full = path.resolve(backupsDir, filename);
+    if (!isPathInsideDirectory(full, backupsDir) || !fs.existsSync(full)) {
+      return reply.code(404).send({ error: 'Copia no encontrada' });
+    }
+    fs.unlinkSync(full);
+    return { ok: true };
+  });
+}

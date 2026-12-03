@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createZyShareServer } from '../src/app.ts';
+
+test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range, M3U, and session revocation', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-test-'));
+  const mediaDir = path.join(tempRoot, 'movies');
+  fs.mkdirSync(mediaDir, { recursive: true });
+
+  // Generate a real 2-second MP4 file and SRT subtitle using ffmpeg
+  const sampleMp4 = path.join(mediaDir, 'Prueba.Local.2026.mp4');
+  const sampleSrt = path.join(mediaDir, 'Prueba.Local.2026.es.srt');
+  execFileSync('ffmpeg', [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=blue:s=320x240:d=2',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=44100:cl=mono',
+    '-t',
+    '2',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    sampleMp4,
+  ]);
+  fs.writeFileSync(sampleSrt, '1\n00:00:00,100 --> 00:00:01,500\nSubtitulo de prueba\n', 'utf8');
+
+  const dbPath = path.join(tempRoot, 'test.db');
+  const { app } = await createZyShareServer({ port: 0, dbPath, disableVite: true });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+
+  try {
+    const addr = app.server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    // 1. Auth status before setup
+    const st1 = await fetch(`${baseUrl}/api/auth/status`).then((r) => r.json());
+    assert.equal(st1.initialized, false);
+
+    // 2. Unauthenticated access rejected
+    const unauth = await fetch(`${baseUrl}/api/libraries`);
+    assert.equal(unauth.status, 401);
+
+    // 3. First-run admin setup
+    const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'admin',
+        displayName: 'Admin Test',
+        password: 'Password123!',
+      }),
+    }).then((r) => r.json());
+    assert.ok(setupRes.token);
+    assert.ok(setupRes.streamTicket);
+    assert.equal(setupRes.user.roleName, 'Administrador');
+
+    const headers = {
+      Authorization: `Bearer ${setupRes.token}`,
+      'Content-Type': 'application/json',
+    };
+
+    // 4. Create library and scan real MP4 + SRT
+    const libRes = await fetch(`${baseUrl}/api/libraries`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Cine de Prueba',
+        category: 'Películas',
+        folderPath: mediaDir,
+      }),
+    }).then((r) => r.json());
+    assert.equal(libRes.scan.addedFiles, 1);
+
+    // 5. Verify movie catalog entry
+    const moviesRes = await fetch(`${baseUrl}/api/catalog/movies`, { headers }).then((r) => r.json());
+    assert.equal(moviesRes.movies.length, 1);
+    assert.equal(moviesRes.movies[0].title, 'Prueba Local');
+    const mediaId = moviesRes.movies[0].media_file_id;
+
+    // 6. Test HTTP 206 Partial Content streaming
+    const rangeRes = await fetch(`${baseUrl}/api/stream/${mediaId}?st=${encodeURIComponent(setupRes.streamTicket)}`, {
+      headers: { Range: 'bytes=0-1023' },
+    });
+    assert.equal(rangeRes.status, 206);
+    assert.ok(rangeRes.headers.get('content-range')?.startsWith('bytes 0-1023/'));
+    assert.equal(rangeRes.headers.get('accept-ranges'), 'bytes');
+    const buf = await rangeRes.arrayBuffer();
+    assert.equal(buf.byteLength, 1024);
+
+    // 7. Test SRT -> WebVTT subtitle conversion endpoint
+    const subRes = await fetch(
+      `${baseUrl}/api/media/${mediaId}/subtitles/0?st=${encodeURIComponent(setupRes.streamTicket)}`
+    );
+    assert.equal(subRes.status, 200);
+    const subText = await subRes.text();
+    assert.match(subText, /^WEBVTT/);
+
+    // 8. Test M3U playlist import
+    const plRes = await fetch(`${baseUrl}/api/livetv/playlists`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Lista Prueba',
+        sourceType: 'pasted',
+        rawContent: '#EXTM3U\n#EXTINF:-1 group-title="Noticias",Canal Prueba\nhttps://example.com/live.m3u8',
+      }),
+    }).then((r) => r.json());
+    assert.equal(plRes.playlist.channelCount, 1);
+
+    // 9. Test session revocation
+    await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${setupRes.token}` },
+    });
+    const afterLogout = await fetch(`${baseUrl}/api/libraries`, {
+      headers: { Authorization: `Bearer ${setupRes.token}` },
+    });
+    assert.equal(afterLogout.status, 401);
+  } finally {
+    await app.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
