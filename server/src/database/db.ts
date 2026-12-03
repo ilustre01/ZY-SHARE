@@ -106,6 +106,14 @@ export function getDb(): DatabaseSync {
   return dbInstance;
 }
 
+export function closeDatabase(db: DatabaseSync): void {
+  db.close();
+  if (dbInstance === db) {
+    dbInstance = null;
+    currentDbPath = '';
+  }
+}
+
 export function getDbFilePath(): string {
   return currentDbPath || path.join(getDataDir(), 'zy-share.db');
 }
