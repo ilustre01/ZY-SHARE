@@ -1,0 +1,114 @@
+name: Build ZY SHARE Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    name: Build Windows x64 installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run TypeScript checks
+        run: npm run lint
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Build web application and production server
+        run: npm run build:app
+
+      - name: Prepare portable Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $PWD 'build\app'
+          $runtime = Join-Path $app 'runtime'
+          New-Item -ItemType Directory -Force -Path $app, $runtime, (Join-Path $PWD 'build\service') | Out-Null
+
+          Copy-Item 'dist' $app -Recurse -Force
+          Copy-Item 'server.mjs' $app -Force
+          $migrations = Join-Path $app 'server\migrations'
+          New-Item -ItemType Directory -Force -Path $migrations | Out-Null
+          Copy-Item 'server\migrations\*' $migrations -Recurse -Force
+          Copy-Item 'package.json' $app -Force
+          Copy-Item 'package-lock.json' $app -Force
+          $nodeExe = (Get-Command node).Source
+          $nodeHome = Split-Path $nodeExe -Parent
+          Copy-Item $nodeExe (Join-Path $runtime 'node.exe') -Force
+          $licenseDir = Join-Path $app 'licenses'
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+          if (Test-Path (Join-Path $nodeHome 'LICENSE')) { Copy-Item (Join-Path $nodeHome 'LICENSE') (Join-Path $licenseDir 'Node.js-LICENSE.txt') -Force }
+
+          Push-Location $app
+          try { npm install --omit=dev --no-audit --no-fund }
+          finally { Pop-Location }
+
+      - name: Download and verify WinSW service wrapper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe'
+          $target = Join-Path $PWD 'build\service\ZYShareService.exe'
+          Invoke-WebRequest -Uri $url -OutFile $target
+          $actual = (Get-FileHash -Algorithm SHA256 $target).Hash.ToLowerInvariant()
+          $expected = '77bc980a0ad882ada588d7682ad4281fcdf4a540e6dd599e35d3a28d1f622448'
+          if ($actual -ne $expected) { throw "La verificación SHA-256 de WinSW falló: $actual" }
+          $licenseDir = Join-Path $PWD 'build\app\licenses'
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/winsw/winsw/v2.14.2/LICENSE.txt' -OutFile (Join-Path $licenseDir 'WinSW-MIT-LICENSE.txt')
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar Inno Setup: $LASTEXITCODE" }
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'No se encontró ISCC.exe de Inno Setup.' }
+          New-Item -ItemType Directory -Force -Path 'dist\installer' | Out-Null
+          Push-Location 'installer'
+          try {
+            & $iscc 'ZY-SHARE.iss'
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló con código $LASTEXITCODE" }
+          } finally { Pop-Location }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZY-SHARE-Windows-x64-Installer
+          path: dist/installer/ZY-SHARE-Setup-*-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/installer/ZY-SHARE-Setup-*-Windows-x64.exe
+          generate_release_notes: true
