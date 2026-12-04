@@ -135,6 +135,15 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.equal(publishedChannels.channels.length, 1);
     assert.equal(publishedChannels.channels[0].is_published, 1);
 
+    // A playlist refresh must retain the administrator's per-channel publication choice.
+    await fetch(`${baseUrl}/api/livetv/playlists/${plRes.playlist.id}/refresh`, {
+      method: 'POST',
+      headers,
+    });
+    const refreshedChannels = await fetch(`${baseUrl}/api/livetv/channels`, { headers }).then((r) => r.json());
+    assert.equal(refreshedChannels.channels.length, 1);
+    assert.equal(refreshedChannels.channels[0].is_published, 1);
+
     // 9. Test session revocation
     await fetch(`${baseUrl}/api/auth/logout`, {
       method: 'POST',
