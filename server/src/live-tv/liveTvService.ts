@@ -200,8 +200,54 @@ export async function refreshPlaylist(db: DatabaseSync, playlistId: number) {
     fallbackName: pl.name,
   });
 
+  // Preserve each administrator's visibility/proxy/category decisions across playlist refreshes.
+  const previousChannels = db.prepare(
+    `SELECT tvg_id, name, stream_url, category_id, group_title, use_proxy, is_active, is_published
+     FROM TVChannels WHERE playlist_id = ?`
+  ).all(pl.id) as Array<{
+    tvg_id: string;
+    name: string;
+    stream_url: string;
+    category_id: number | null;
+    group_title: string;
+    use_proxy: number;
+    is_active: number;
+    is_published: number;
+  }>;
+  const previousByKey = new Map<string, typeof previousChannels[number]>();
+  for (const channel of previousChannels) {
+    const key = channel.tvg_id.trim()
+      ? `id:${channel.tvg_id.trim().toLowerCase()}|url:${channel.stream_url.trim().toLowerCase()}`
+      : `url:${channel.stream_url.trim().toLowerCase()}`;
+    previousByKey.set(key, channel);
+  }
+
   db.prepare('DELETE FROM TVChannels WHERE playlist_id = ?').run(pl.id);
   insertParsedChannels(db, pl.id, parsed.channels);
+
+  const refreshedChannels = db.prepare(
+    'SELECT id, tvg_id, name, stream_url FROM TVChannels WHERE playlist_id = ?'
+  ).all(pl.id) as Array<{ id: number; tvg_id: string; name: string; stream_url: string }>;
+  const restorePreferences = db.prepare(
+    `UPDATE TVChannels
+     SET category_id = ?, group_title = ?, use_proxy = ?, is_active = ?, is_published = ?
+     WHERE id = ?`
+  );
+  for (const channel of refreshedChannels) {
+    const key = channel.tvg_id.trim()
+      ? `id:${channel.tvg_id.trim().toLowerCase()}|url:${channel.stream_url.trim().toLowerCase()}`
+      : `url:${channel.stream_url.trim().toLowerCase()}`;
+    const previous = previousByKey.get(key);
+    if (!previous) continue;
+    restorePreferences.run(
+      previous.category_id,
+      previous.group_title,
+      previous.use_proxy,
+      previous.is_active,
+      previous.is_published,
+      channel.id
+    );
+  }
 
   db.prepare(
     `UPDATE Playlists
