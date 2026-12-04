@@ -7,7 +7,7 @@ import { generateThumbnailForMedia, probeMediaFile } from '../media/ffprobeServi
 import { parseEpisodeFilename, parseMovieFilename } from './filenameParser.ts';
 
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts']);
-const AUDIO_EXTS = new Set(['.mp3', '.flac', '.wav', '.aac', '.ogg', '.m4a', '.opus']);
+const AUDIO_EXTS = new Set(['.mp3', '.flac', '.wav', '.aac', '.ogg', '.oga', '.m4a', '.m4b', '.opus', '.wma', '.aif', '.aiff', '.alac', '.ape', '.dsf', '.dff', '.amr', '.3gp', '.mka']);
 const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp']);
 const SUBTITLE_EXTS = new Set(['.vtt', '.srt']);
 
@@ -27,6 +27,18 @@ const MIME_MAP: Record<string, string> = {
   '.ogg': 'audio/ogg',
   '.m4a': 'audio/mp4',
   '.opus': 'audio/opus',
+  '.oga': 'audio/ogg',
+  '.wma': 'audio/x-ms-wma',
+  '.aif': 'audio/aiff',
+  '.aiff': 'audio/aiff',
+  '.alac': 'audio/mp4',
+  '.ape': 'audio/ape',
+  '.dsf': 'audio/dsf',
+  '.dff': 'audio/dff',
+  '.m4b': 'audio/mp4',
+  '.amr': 'audio/amr',
+  '.3gp': 'audio/3gpp',
+  '.mka': 'audio/x-matroska',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
