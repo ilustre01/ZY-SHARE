@@ -109,7 +109,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
           <p className="text-sm text-slate-300 leading-relaxed">
             {hasMedia
               ? 'Reproducción directa en red local, guardado automático de progreso y televisión en vivo M3U/M3U8.'
-              : 'Agrega una carpeta de películas, series, música o fotografías desde tu computadora, o importa una lista M3U en ZY LIVE TV.'}
+              : 'Agrega una carpeta de películas, series, música o vídeos desde tu computadora, o importa una lista M3U en ZY LIVE TV.'}
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             {isAdmin && (
@@ -141,7 +141,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
               1. Agrega tus carpetas locales
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Autoriza directorios reales de tu disco duro para Películas, Series, Música o Fotografías.
+              Autoriza directorios reales de tu disco duro para Películas, Series, Música o Vídeos.
             </p>
             {isAdmin && (
               <button
