@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyReply } from 'fastify';
+import { Readable, Transform } from 'node:stream';
 import { getSetting } from '../database/db.ts';
 import { validateOutboundUrl } from '../security/ssrf.ts';
 
-const MAX_PROXY_BYTES = 25 * 1024 * 1024; // 25MB cap per proxied playlist/segment
-const PROXY_TIMEOUT_MS = 12_000;
+const MAX_PROXY_BYTES = 100 * 1024 * 1024; // 100MB cap per proxied playlist/segment
+const PROXY_TIMEOUT_MS = 35_000;
 
 export function rewriteM3u8PlaylistUrls(
   playlistText: string,
@@ -57,17 +58,17 @@ export async function proxyHlsResource(
 
   const channel = db
     .prepare(
-      `SELECT c.id, c.stream_url, c.is_active, p.is_active as playlist_active
+      `SELECT c.id, c.stream_url, c.is_active, c.is_published, p.is_active as playlist_active
        FROM TVChannels c
        JOIN Playlists p ON p.id = c.playlist_id
        WHERE c.id = ?`
     )
     .get(options.channelId) as
-    | { id: number; stream_url: string; is_active: number; playlist_active: number }
+    | { id: number; stream_url: string; is_active: number; is_published: number; playlist_active: number }
     | undefined;
 
-  if (!channel || channel.is_active === 0 || channel.playlist_active === 0) {
-    return reply.code(404).send({ error: 'Canal no encontrado o inactivo' });
+  if (!channel || channel.is_published !== 1 || channel.is_active === 0 || channel.playlist_active === 0) {
+    return reply.code(404).send({ error: 'Canal no encontrado, no publicado o inactivo' });
   }
 
   const authorizedLocalHosts = getSetting<string[]>(db, 'authorizedLocalHosts', []);
@@ -110,6 +111,7 @@ export async function proxyHlsResource(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
+  let streamingBody = false;
 
   try {
     let currentUrl = validation.url.toString();
@@ -172,19 +174,40 @@ export async function proxyHlsResource(
       return reply.send(rewritten);
     }
 
-    const arrayBuf = await response.arrayBuffer();
-    if (arrayBuf.byteLength > MAX_PROXY_BYTES) {
-      return reply.code(413).send({ error: 'Segmento excede el límite permitido' });
+    if (!response.body) {
+      return reply.code(502).send({ error: 'La fuente no entregó contenido de vídeo' });
     }
+
+    // Stream segments to the client instead of buffering an entire segment in RAM.
+    let streamedBytes = 0;
+    const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream).pipe(
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          streamedBytes += chunk.length;
+          if (streamedBytes > MAX_PROXY_BYTES) {
+            callback(new Error('Segmento excede el límite permitido'));
+            return;
+          }
+          callback(null, chunk);
+        },
+      })
+    );
+    streamingBody = true;
+    body.once('end', () => clearTimeout(timer));
+    body.once('close', () => clearTimeout(timer));
+    body.once('error', () => clearTimeout(timer));
+
     reply.header('Content-Type', contentType || 'video/mp2t');
     reply.header('Cache-Control', 'private, max-age=30');
-    return reply.send(Buffer.from(arrayBuf));
+    const upstreamLength = response.headers.get('content-length');
+    if (upstreamLength) reply.header('Content-Length', upstreamLength);
+    return reply.send(body);
   } catch (err) {
     const msg = err instanceof Error && err.name === 'AbortError'
       ? 'Tiempo de espera agotado al conectar con la transmisión'
       : 'No se pudo conectar con la fuente de transmisión';
     return reply.code(504).send({ error: msg });
   } finally {
-    clearTimeout(timer);
+    if (!streamingBody) clearTimeout(timer);
   }
 }
