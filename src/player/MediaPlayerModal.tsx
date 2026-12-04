@@ -185,15 +185,57 @@ export function MediaPlayerModal({
   }
 
   async function toggleFullscreen() {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      await containerRef.current.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
-    } else {
-      await document.exitFullscreen().catch(() => {});
+    const container = containerRef.current;
+    const video = videoRef.current;
+    if (!container) return;
+
+    // iOS Safari exposes a native fullscreen method on the video element
+    // instead of the standard Fullscreen API.
+    const legacyVideo = video as (HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+      webkitDisplayingFullscreen?: boolean;
+      webkitExitFullscreen?: () => void;
+    }) | null;
+
+    if (document.fullscreenElement || legacyVideo?.webkitDisplayingFullscreen) {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      } else if (legacyVideo?.webkitDisplayingFullscreen) {
+        try { legacyVideo.webkitExitFullscreen?.(); } catch { /* Safari handles the transition */ }
+      }
       setIsFullscreen(false);
+      return;
+    }
+
+    if (legacyVideo?.webkitEnterFullscreen) {
+      try {
+        legacyVideo.webkitEnterFullscreen();
+        setIsFullscreen(true);
+        return;
+      } catch { /* Fall back to the standard API */ }
+    }
+
+    const request = container.requestFullscreen || (container as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }).webkitRequestFullscreen;
+    if (request) {
+      try {
+        await request.call(container);
+        setIsFullscreen(true);
+      } catch {
+        setError('El navegador no permitió activar pantalla completa. Usa el botón de pantalla completa del reproductor.');
+      }
+    } else {
+      setError('Este navegador no ofrece pantalla completa para este dispositivo.');
     }
   }
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(Boolean(
+      document.fullscreenElement ||
+      (videoRef.current as (HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }) | null)?.webkitDisplayingFullscreen
+    ));
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
