@@ -168,13 +168,15 @@ export async function scanLibrary(
   const seenPaths = new Set<string>();
 
   const existingRows = db
-    .prepare('SELECT id, file_path, file_mtime_ms, size_bytes, is_missing FROM MediaFiles WHERE library_id = ?')
+    .prepare('SELECT id, file_path, file_mtime_ms, size_bytes, is_missing, thumbnail_path, metadata_json FROM MediaFiles WHERE library_id = ?')
     .all(lib.id) as Array<{
     id: number;
     file_path: string;
     file_mtime_ms: number;
     size_bytes: number;
     is_missing: number;
+    thumbnail_path: string;
+    metadata_json: string;
   }>;
   const existingByPath = new Map(existingRows.map((r) => [r.file_path, r]));
 
@@ -208,11 +210,16 @@ export async function scanLibrary(
       existing.size_bytes === stat.size &&
       existing.is_missing === 0
     ) {
-      // Incremental skip, just ensure subtitles list is up to date
+      // Keep the scan incremental, but retry metadata/artwork jobs for files
+      // that were first indexed while FFmpeg was unavailable.
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(
         JSON.stringify(subtitles),
         existing.id
       );
+      const hasMetadata = existing.metadata_json && existing.metadata_json !== '{}';
+      if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata)) {
+        enqueueProbe(db, existing.id, fullPath, mediaType);
+      }
       continue;
     }
 
