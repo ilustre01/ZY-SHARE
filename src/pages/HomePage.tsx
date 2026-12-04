@@ -221,6 +221,8 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
                       <img
                         src={buildThumbnailUrl(item.media_file_id)}
                         alt={title}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
@@ -292,6 +294,8 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
                         <img
                           src={buildThumbnailUrl(fav.media_file_id!)}
                           alt={title}
+                        loading="lazy"
+                        decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
@@ -332,6 +336,8 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
                         <img
                           src={buildThumbnailUrl(item.media_file_id!)}
                           alt={title}
+                        loading="lazy"
+                        decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
@@ -394,6 +400,8 @@ function MediaRowSection({
                   <img
                     src={buildThumbnailUrl(mediaId)}
                     alt={displayTitle}
+                        loading="lazy"
+                        decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
