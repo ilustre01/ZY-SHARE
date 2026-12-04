@@ -6,6 +6,21 @@ import { getThumbnailsDir } from '../database/db.ts';
 
 const execFileAsync = promisify(execFile);
 
+function resolveFfmpegExecutable(name: 'ffmpeg' | 'ffprobe'): string {
+  const executable = process.platform === 'win32' ? `${name}.exe` : name;
+  const configuredDir = process.env.ZY_FFMPEG_DIR?.trim();
+  const candidates = [
+    configuredDir ? path.join(configuredDir, executable) : '',
+    path.join(process.cwd(), 'runtime', 'ffmpeg', executable),
+    path.join(process.cwd(), 'ffmpeg', executable),
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate)) || name;
+}
+
+export function getFfmpegPath(): string {
+  return resolveFfmpegExecutable('ffmpeg');
+}
+
 export interface ProbedMediaInfo {
   durationSec: number;
   width: number;
@@ -41,7 +56,7 @@ export async function detectFfmpegCapabilities(forceRefresh = false): Promise<{
   const hwEncoders: string[] = [];
 
   try {
-    const { stdout } = await execFileAsync('ffmpeg', ['-version'], { timeout: 4000 });
+    const { stdout } = await execFileAsync(getFfmpegPath(), ['-version'], { timeout: 4000 });
     ffmpegAvailable = true;
     ffmpegVersion = stdout.split('\n')[0]?.trim() || 'ffmpeg';
   } catch {
@@ -49,7 +64,7 @@ export async function detectFfmpegCapabilities(forceRefresh = false): Promise<{
   }
 
   try {
-    await execFileAsync('ffprobe', ['-version'], { timeout: 4000 });
+    await execFileAsync(resolveFfmpegExecutable('ffprobe'), ['-version'], { timeout: 4000 });
     ffprobeAvailable = true;
   } catch {
     ffprobeAvailable = false;
@@ -57,7 +72,7 @@ export async function detectFfmpegCapabilities(forceRefresh = false): Promise<{
 
   if (ffmpegAvailable) {
     try {
-      const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-encoders'], { timeout: 5000 });
+      const { stdout } = await execFileAsync(getFfmpegPath(), ['-hide_banner', '-encoders'], { timeout: 5000 });
       for (const enc of ['h264_nvenc', 'hevc_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi']) {
         if (stdout.includes(enc)) hwEncoders.push(enc);
       }
@@ -82,7 +97,7 @@ export async function probeMediaFile(filePath: string): Promise<ProbedMediaInfo 
 
   try {
     const { stdout } = await execFileAsync(
-      'ffprobe',
+      resolveFfmpegExecutable('ffprobe'),
       ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', filePath],
       { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }
     );
@@ -98,12 +113,14 @@ export async function probeMediaFile(filePath: string): Promise<ProbedMediaInfo 
         codec_name?: string;
         width?: number;
         height?: number;
+        tags?: Record<string, string>;
+        disposition?: { attached_pic?: number };
       }>;
     };
 
-    const videoStream = parsed.streams?.find((s) => s.codec_type === 'video');
+    const videoStream = parsed.streams?.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
     const audioStream = parsed.streams?.find((s) => s.codec_type === 'audio');
-    const rawTags = parsed.format?.tags || {};
+    const rawTags = { ...(parsed.format?.tags || {}), ...(audioStream?.tags || {}) };
     const metadata: Record<string, string> = {};
     for (const [k, v] of Object.entries(rawTags)) {
       if (typeof v === 'string') {
@@ -142,8 +159,42 @@ export async function generateThumbnailForMedia(
   if (mediaType === 'photo') {
     try {
       await execFileAsync(
-        'ffmpeg',
-        ['-y', '-i', filePath, '-vf', 'scale=480:-2', '-q:v', '4', outPath],
+        getFfmpegPath(),
+        ['-y', '-i', filePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', outPath],
+        { timeout: 15_000 }
+      );
+      return fs.existsSync(outPath) ? outPath : '';
+    } catch {
+      return '';
+    }
+  }
+
+  if (mediaType === 'music') {
+    const folder = path.dirname(filePath);
+    const coverNames = [
+      'cover.jpg', 'cover.jpeg', 'cover.png', 'folder.jpg', 'folder.png',
+      'front.jpg', 'front.png', 'album.jpg', 'album.png',
+    ];
+    for (const coverName of coverNames) {
+      const coverPath = path.join(folder, coverName);
+      if (!fs.existsSync(coverPath)) continue;
+      try {
+        await execFileAsync(
+          getFfmpegPath(),
+          ['-y', '-i', coverPath, '-frames:v', '1', '-vf', 'scale=640:640:force_original_aspect_ratio=decrease', '-q:v', '4', outPath],
+          { timeout: 12_000 }
+        );
+        if (fs.existsSync(outPath)) return outPath;
+      } catch {
+        // Continue to embedded artwork if the sidecar cover is invalid.
+      }
+    }
+
+    // Most MP3/FLAC/M4A files store album artwork as an attached picture stream.
+    try {
+      await execFileAsync(
+        getFfmpegPath(),
+        ['-y', '-i', filePath, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=640:640:force_original_aspect_ratio=decrease', '-q:v', '4', outPath],
         { timeout: 15_000 }
       );
       return fs.existsSync(outPath) ? outPath : '';
@@ -156,7 +207,7 @@ export async function generateThumbnailForMedia(
     const seekSec = durationSec > 10 ? Math.min(Math.floor(durationSec * 0.2), 60) : 1;
     try {
       await execFileAsync(
-        'ffmpeg',
+        getFfmpegPath(),
         ['-y', '-ss', String(seekSec), '-i', filePath, '-vframes', '1', '-vf', 'scale=640:-2', '-q:v', '4', outPath],
         { timeout: 20_000 }
       );
