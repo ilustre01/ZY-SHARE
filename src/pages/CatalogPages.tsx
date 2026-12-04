@@ -249,6 +249,8 @@ export function CatalogPage({
                           <img
                             src={buildThumbnailUrl(ep.media_file_id)}
                             alt={ep.title}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
                           />
@@ -611,6 +613,8 @@ export function CatalogPage({
                 <img
                   src={photo.thumbnail_path ? buildThumbnailUrl(photo.id) : buildMediaStreamUrl(photo.id)}
                   alt={photo.file_name}
+                            loading="lazy"
+                            decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
@@ -638,6 +642,8 @@ export function CatalogPage({
                   <img
                     src={buildThumbnailUrl(vid.id)}
                     alt={vid.file_name}
+                            loading="lazy"
+                            decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
