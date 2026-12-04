@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   Search,
   FolderPlus,
+  Folder,
 } from 'lucide-react';
 import { apiFetch, buildMediaStreamUrl, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, MovieRecord, SeriesRecord } from '../types/zy';
@@ -21,6 +22,73 @@ interface CatalogPageProps {
   searchQuery: string;
   onPlayMedia: (mediaId: number) => void;
   onNavigate: (sec: AppSection) => void;
+}
+
+
+interface MusicGroup {
+  key: string;
+  title: string;
+  subtitle: string;
+  year: string;
+  tracks: MediaItem[];
+}
+
+function readAudioMetadata(item: MediaItem): Record<string, string> {
+  try {
+    const parsed = JSON.parse(item.metadata_json || '{}') as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(parsed).map(([key, value]) => [key.toLowerCase(), String(value ?? '').trim()])
+    );
+  } catch {
+    return {};
+  }
+}
+
+function getMusicFolder(relativePath: string): string {
+  const normalized = relativePath.replace(/\\/g, '/');
+  const parts = normalized.split('/').filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join('/') : 'Raíz';
+}
+
+function buildMusicGroups(items: MediaItem[], mode: 'album' | 'folder'): MusicGroup[] {
+  const groups = new Map<string, MusicGroup>();
+  for (const track of items) {
+    const tags = readAudioMetadata(track);
+    const folder = getMusicFolder(track.relative_path || track.file_name);
+    const album = tags.album || folder.split('/').pop() || 'Sin álbum';
+    const artist = tags.album_artist || tags.albumartist || tags.artist || 'Artista desconocido';
+    const useAlbumTags = mode === 'album' && Boolean(tags.album);
+    const key = useAlbumTags
+      ? `album:${artist.toLocaleLowerCase()}:${album.toLocaleLowerCase()}`
+      : `folder:${folder.toLocaleLowerCase()}`;
+    const title = useAlbumTags ? album : (mode === 'folder' ? folder : album);
+    const subtitle = useAlbumTags ? artist : (tags.album ? `${artist} · ${album}` : 'Agrupado por carpeta');
+    const existing = groups.get(key);
+    if (existing) {
+      existing.tracks.push(track);
+    } else {
+      groups.set(key, {
+        key,
+        title,
+        subtitle,
+        year: tags.date || tags.year || '',
+        tracks: [track],
+      });
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      tracks: [...group.tracks].sort((a, b) => {
+        const aTags = readAudioMetadata(a);
+        const bTags = readAudioMetadata(b);
+        const aNumber = Number((aTags.track || '').split('/')[0].replace(/[^0-9]/g, '')) || Number.MAX_SAFE_INTEGER;
+        const bNumber = Number((bTags.track || '').split('/')[0].replace(/[^0-9]/g, '')) || Number.MAX_SAFE_INTEGER;
+        return aNumber - bNumber || a.file_name.localeCompare(b.file_name);
+      }),
+    }))
+    .sort((a, b) => a.title.localeCompare(b.title));
 }
 
 export function CatalogPage({
@@ -49,6 +117,8 @@ export function CatalogPage({
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [editingMovie, setEditingMovie] = useState<MovieRecord | null>(null);
   const [localFilter, setLocalFilter] = useState('');
+  const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks'>('albums');
+  const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
@@ -220,9 +290,28 @@ export function CatalogPage({
   const filteredSeries = seriesList.filter((s) =>
     !effectiveQuery || s.title.toLowerCase().includes(effectiveQuery)
   );
-  const filteredMedia = mediaItems.filter((item) =>
-    !effectiveQuery || item.file_name.toLowerCase().includes(effectiveQuery)
-  );
+  const filteredMedia = mediaItems.filter((item) => {
+    if (!effectiveQuery) return true;
+    const tags = readAudioMetadata(item);
+    const searchable = [
+      item.file_name,
+      tags.title,
+      tags.artist,
+      tags.album_artist,
+      tags.album,
+      tags.genre,
+    ].join(' ').toLowerCase();
+    return searchable.includes(effectiveQuery);
+  });
+  const musicTracks = filteredMedia.filter((item) => item.media_type === 'music');
+  const musicAlbumGroups = buildMusicGroups(musicTracks, 'album');
+  const musicFolderGroups = buildMusicGroups(musicTracks, 'folder');
+  const activeMusicGroups = musicView === 'albums' ? musicAlbumGroups : musicFolderGroups;
+  const selectedMusicAlbumOrFolder = activeMusicGroups.find((group) => group.key === selectedMusicGroup) || null;
+  const visibleMusicTracks =
+    musicView === 'tracks'
+      ? musicTracks
+      : selectedMusicAlbumOrFolder?.tracks || [];
 
   const isEmpty =
     (section === 'movies' && filteredMovies.length === 0) ||
@@ -285,6 +374,8 @@ export function CatalogPage({
                   <img
                     src={buildThumbnailUrl(mv.media_file_id)}
                     alt={mv.title}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
@@ -363,31 +454,146 @@ export function CatalogPage({
         </div>
       )}
 
-      {/* Music List */}
-      {section === 'music' && filteredMedia.length > 0 && (
-        <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
-          {filteredMedia.map((track) => (
-            <div key={track.id} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-900/50">
-              <div className="flex items-center gap-3 min-w-0">
-                <Music className="w-4 h-4 text-violet-500 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{track.file_name}</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {track.extension.slice(1).toUpperCase()} · {formatBytes(track.size_bytes)}
-                    {track.duration_sec > 0 ? ` · ${formatDuration(track.duration_sec)}` : ''}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onPlayMedia(track.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Escuchar</span>
-              </button>
+      {/* Music: albums, folders and tracks */}
+      {section === 'music' && musicTracks.length > 0 && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
+              {([
+                { id: 'albums', label: 'Álbumes', icon: Music },
+                { id: 'folders', label: 'Carpetas', icon: Folder },
+                { id: 'tracks', label: 'Canciones', icon: Play },
+              ] as const).map((view) => (
+                <button
+                  key={view.id}
+                  type="button"
+                  aria-pressed={musicView === view.id}
+                  onClick={() => {
+                    setMusicView(view.id);
+                    setSelectedMusicGroup(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    musicView === view.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <view.icon className="w-3.5 h-3.5" />
+                  {view.label}
+                </button>
+              ))}
             </div>
-          ))}
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {musicTracks.length} canciones · {musicAlbumGroups.length} álbumes · {musicFolderGroups.length} carpetas
+            </p>
+          </div>
+
+          {(musicView === 'albums' || musicView === 'folders') && !selectedMusicAlbumOrFolder && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+              {activeMusicGroups.map((group) => {
+                const coverTrack = group.tracks.find((track) => Boolean(track.thumbnail_path)) || group.tracks[0];
+                return (
+                  <button
+                    key={group.key}
+                    type="button"
+                    onClick={() => setSelectedMusicGroup(group.key)}
+                    className="group text-left overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
+                  >
+                    <div className="relative aspect-square bg-gradient-to-br from-violet-950 via-slate-900 to-blue-950 flex items-center justify-center overflow-hidden">
+                      {coverTrack?.thumbnail_path ? (
+                        <img
+                          src={buildThumbnailUrl(coverTrack.id)}
+                          alt={group.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : musicView === 'folders' ? (
+                        <Folder className="w-12 h-12 text-blue-200/70" />
+                      ) : (
+                        <Music className="w-12 h-12 text-violet-200/80" />
+                      )}
+                      <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-black/65 text-white text-[10px]">
+                        {group.tracks.length} pistas
+                      </span>
+                    </div>
+                    <div className="p-3 space-y-1">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{group.title}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{group.subtitle}</p>
+                      {group.year && <p className="text-[11px] text-slate-400">{group.year}</p>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {(musicView === 'tracks' || selectedMusicAlbumOrFolder) && (
+            <div className="space-y-3">
+              {selectedMusicAlbumOrFolder && (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
+                      {selectedMusicAlbumOrFolder.title}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{selectedMusicAlbumOrFolder.subtitle}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMusicGroup(null)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" /> Volver
+                  </button>
+                </div>
+              )}
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
+                {visibleMusicTracks.map((track) => {
+                  const tags = readAudioMetadata(track);
+                  const trackTitle = tags.title || track.file_name.replace(/\.[^.]+$/, '');
+                  const artist = tags.album_artist || tags.artist || 'Artista desconocido';
+                  const trackNumber = tags.track ? `Pista ${tags.track.split('/')[0]}` : '';
+                  return (
+                    <div key={track.id} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-gradient-to-br from-violet-950 to-blue-950 flex items-center justify-center">
+                          {track.thumbnail_path ? (
+                            <img
+                              src={buildThumbnailUrl(track.id)}
+                              alt={trackTitle}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Music className="w-5 h-5 text-violet-200/80" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{trackTitle}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {artist}{tags.album ? ` · ${tags.album}` : ''}{trackNumber ? ` · ${trackNumber}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-400 tabular-nums">
+                            {track.extension.slice(1).toUpperCase()} · {formatBytes(track.size_bytes)}
+                            {track.duration_sec > 0 ? ` · ${formatDuration(track.duration_sec)}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onPlayMedia(track.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Escuchar</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
