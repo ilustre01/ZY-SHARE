@@ -110,10 +110,26 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
-        manifestLoadingTimeOut: 12_000,
-        fragLoadingTimeOut: 12_000,
-        manifestLoadingMaxRetry: 2,
+        // A slightly deeper buffer is more stable for regular IPTV HLS streams
+        // than low-latency mode on Wi-Fi and variable home connections.
+        lowLatencyMode: false,
+        maxBufferLength: 45,
+        maxMaxBufferLength: 90,
+        backBufferLength: 30,
+        maxBufferHole: 0.5,
+        liveSyncDurationCount: 4,
+        liveMaxLatencyDurationCount: 12,
+        maxLiveSyncPlaybackRate: 1.1,
+        manifestLoadingTimeOut: 20_000,
+        manifestLoadingMaxRetry: 5,
+        manifestLoadingRetryDelay: 1_000,
+        levelLoadingTimeOut: 20_000,
+        levelLoadingMaxRetry: 5,
+        levelLoadingRetryDelay: 1_000,
+        fragLoadingTimeOut: 30_000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 1_000,
+        fragLoadingMaxRetryTimeout: 15_000,
       });
       hlsRef.current = hls;
 
@@ -127,17 +143,16 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
         void video.play().catch(() => {});
       });
 
+      hls.on(Hls.Events.FRAG_LOADED, () => setStreamError(''));
       hls.on(Hls.Events.ERROR, (_e, data) => {
-        if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            setStreamError(
-              'Error de red al cargar el canal. Si la fuente requiere proxy o conectividad externa, verifica la conexión o activa el proxy HLS.'
-            );
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
-          } else {
-            setStreamError('La transmisión no es compatible o dejó de responder.');
-          }
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          setStreamError('Conexión inestable. ZY SHARE está intentando recuperar la transmisión...');
+          hls.startLoad(-1);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+        } else {
+          setStreamError('La transmisión no es compatible o la fuente dejó de responder.');
         }
       });
 
@@ -578,13 +593,14 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
                 <th className="py-3 px-4 font-medium">Lista</th>
                 <th className="py-3 px-4 font-medium">Proxy HLS</th>
                 <th className="py-3 px-4 font-medium">Estado</th>
+                <th className="py-3 px-4 font-medium">Visible para usuarios</th>
                 <th className="py-3 px-4 font-medium text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {channels.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={7} className="py-8 text-center text-slate-500 dark:text-slate-400">
                     No hay canales registrados. Importa primero una lista M3U/M3U8.
                   </td>
                 </tr>
@@ -640,6 +656,22 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
                           }`}
                         >
                           {ch.is_active === 1 ? 'Activo' : 'Oculto'}
+                        </button>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateChannel(ch, { isPublished: ch.is_published !== 1 })}
+                          className={`px-2.5 py-1 rounded text-xs font-medium ${
+                            ch.is_published === 1
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                          }`}
+                          title={ch.is_published === 1 ? 'Ocultar este canal a los usuarios' : 'Publicar este canal para los usuarios'}
+                        >
+                          {ch.is_published === 1 ? 'Publicado' : 'Solo administrador'}
                         </button>
                       )}
                     </td>
@@ -743,6 +775,7 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
                 ref={videoRef}
                 controls
                 playsInline
+                preload="auto"
                 className="w-full h-full object-contain"
               />
               {streamError && (
