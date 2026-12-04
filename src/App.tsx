@@ -27,6 +27,7 @@ import {
   X,
   Search,
   MonitorPlay,
+  ChevronLeft,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { ZyShareLogo } from './components/ZyShareLogo';
@@ -49,6 +50,7 @@ export default function App() {
   const [user, setUser] = useState<ZyUser | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [section, setSection] = useState<AppSection>('home');
+  const [previousSection, setPreviousSection] = useState<AppSection | null>(null);
   const [smartTvMode, setSmartTvMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -182,8 +184,18 @@ export default function App() {
     : [{ id: 'settings', label: 'Preferencias', icon: Settings }];
 
   function navigateTo(next: AppSection) {
+    if (next !== section) setPreviousSection(section);
     setSection(next);
     setMobileMenuOpen(false);
+  }
+
+  function navigateBack() {
+    if (!previousSection) {
+      setSection('home');
+      return;
+    }
+    setSection(previousSection);
+    setPreviousSection(null);
   }
 
   return (
@@ -273,6 +285,15 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800/80 bg-white/85 dark:bg-[#0B1120]/85 backdrop-blur-md flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={navigateBack}
+              aria-label="Volver a la sección anterior"
+              title="Atrás"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
