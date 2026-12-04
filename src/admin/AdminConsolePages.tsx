@@ -492,8 +492,9 @@ export function AdminConsolePage({
                     />
                     <button
                       type="button"
-                      onClick={() => void browseFolder(libPath)}
-                      aria-label="Explorar carpetas del servidor"
+                      onClick={() => void browseFolder('')}
+                      aria-label="Buscar carpetas en todo el equipo"
+                      title="Buscar en todas las unidades del PC"
                       className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                     >
                       <FolderOpen className="w-4 h-4" />
