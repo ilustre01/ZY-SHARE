@@ -64,6 +64,7 @@ export interface MediaItem {
   bitrate: number;
   container: string;
   thumbnail_path: string;
+  metadata_json?: string;
   subtitles_json: string;
   play_count: number;
   movie_id?: number;
@@ -155,6 +156,7 @@ export interface TVChannel {
   is_hls: number;
   use_proxy: number;
   is_active: number;
+  is_published: number;
   play_count: number;
   is_favorite?: number;
 }
