@@ -263,6 +263,16 @@ export function registerApiRoutes(
   app.get('/api/system/browse-fs', { preHandler: requireAdmin }, async (req, reply) => {
     const q = (req.query || {}) as { path?: string };
     const envRoot = process.env.ZY_ALLOWED_MEDIA_ROOT?.trim();
+    // With no path, Windows administrators start at "Este equipo" and can
+    // browse every mounted drive instead of being trapped in the home folder.
+    if (!q.path?.trim() && os.platform() === 'win32' && !envRoot) {
+      const drives = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i) + ':\\\\')
+        .filter((drive) => {
+          try { return fs.existsSync(drive) && fs.statSync(drive).isDirectory(); } catch { return false; }
+        })
+        .map((drive) => ({ name: drive, path: drive }));
+      return { currentPath: 'Este equipo', parentPath: null, directories: drives };
+    }
     const fallbackRoot = envRoot ? path.resolve(envRoot) : os.homedir();
     const targetRaw = q.path?.trim() || fallbackRoot;
 
