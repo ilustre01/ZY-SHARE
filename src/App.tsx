@@ -4,7 +4,6 @@ import {
   Film,
   Tv2,
   Music,
-  Image as ImageIcon,
   Video,
   Tv,
   ListVideo,
@@ -159,7 +158,6 @@ export default function App() {
     { id: 'movies', label: 'Películas', icon: Film },
     { id: 'series', label: 'Series', icon: Tv2 },
     { id: 'music', label: 'Música', icon: Music },
-    { id: 'photos', label: 'Fotografías', icon: ImageIcon },
     { id: 'videos', label: 'Vídeos', icon: Video },
     { id: 'livetv', label: 'ZY LIVE TV', icon: Tv },
     { id: 'playlists', label: 'Listas M3U/M3U8', icon: ListVideo },
@@ -356,7 +354,6 @@ export default function App() {
           {(section === 'movies' ||
             section === 'series' ||
             section === 'music' ||
-            section === 'photos' ||
             section === 'videos') && (
             <CatalogPage
               section={section}
