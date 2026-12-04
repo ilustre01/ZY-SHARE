@@ -266,7 +266,7 @@ export function registerApiRoutes(
     // With no path, Windows administrators start at "Este equipo" and can
     // browse every mounted drive instead of being trapped in the home folder.
     if (!q.path?.trim() && os.platform() === 'win32' && !envRoot) {
-      const drives = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i) + ':\\\\')
+      const drives = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i) + ':\\')
         .filter((drive) => {
           try { return fs.existsSync(drive) && fs.statSync(drive).isDirectory(); } catch { return false; }
         })
