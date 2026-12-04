@@ -120,6 +120,21 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     }).then((r) => r.json());
     assert.equal(plRes.playlist.channelCount, 1);
 
+    // Imported channels are private until the administrator explicitly publishes them.
+    const hiddenChannels = await fetch(`${baseUrl}/api/livetv/channels`, { headers }).then((r) => r.json());
+    assert.equal(hiddenChannels.channels.length, 0);
+    const adminChannels = await fetch(`${baseUrl}/api/livetv/channels?includeInactive=1`, { headers }).then((r) => r.json());
+    assert.equal(adminChannels.channels.length, 1);
+    assert.equal(adminChannels.channels[0].is_published, 0);
+    await fetch(`${baseUrl}/api/livetv/channels/${adminChannels.channels[0].id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ isPublished: true }),
+    });
+    const publishedChannels = await fetch(`${baseUrl}/api/livetv/channels`, { headers }).then((r) => r.json());
+    assert.equal(publishedChannels.channels.length, 1);
+    assert.equal(publishedChannels.channels[0].is_published, 1);
+
     // 9. Test session revocation
     await fetch(`${baseUrl}/api/auth/logout`, {
       method: 'POST',
