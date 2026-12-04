@@ -42,7 +42,7 @@ export async function fetchExternalPlaylistContent(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(new Error('Tiempo de espera agotado al descargar la lista M3U (60 segundos).')), 60_000);
   try {
     let currentUrl = check.url.toString();
     for (let redirects = 0; redirects <= 3; redirects++) {
@@ -80,6 +80,11 @@ export async function fetchExternalPlaylistContent(
       return text;
     }
     throw new Error('Demasiadas redirecciones al descargar la lista');
+  } catch (err) {
+    if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw new Error('La descarga de la lista M3U tardó demasiado. Comprueba la URL y la conexión e inténtalo de nuevo.');
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
   }
