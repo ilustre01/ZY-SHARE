@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyReply } from 'fastify';
 import { getSetting } from '../database/db.ts';
-import { detectFfmpegCapabilities } from '../media/ffprobeService.ts';
+import { detectFfmpegCapabilities, getFfmpegPath } from '../media/ffprobeService.ts';
 
 export interface ActiveTranscodeJob {
   id: string;
@@ -142,7 +142,7 @@ export async function streamTranscodedMedia(
 
   args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
 
-  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(getFfmpegPath(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
   const jobId = crypto.randomUUID();
   activeJobs.set(jobId, {
     id: jobId,
