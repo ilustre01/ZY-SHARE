@@ -1048,7 +1048,7 @@ export function registerApiRoutes(
       .prepare(
         `SELECT c.*,
                 (SELECT COUNT(*) FROM TVChannels ch JOIN Playlists p ON p.id = ch.playlist_id
-                 WHERE ch.category_id = c.id AND ch.is_active = 1 AND p.is_active = 1) as channel_count
+                 WHERE ch.category_id = c.id AND ch.is_published = 1 AND ch.is_active = 1 AND p.is_active = 1) as channel_count
          FROM TVCategories c
          ORDER BY c.sort_order ASC, c.name ASC`
       )
@@ -1104,6 +1104,9 @@ export function registerApiRoutes(
       favoritesOnly?: string;
       includeInactive?: string;
     });
+    const isAdmin = Boolean(user.permissions.admin || user.roleName === 'Administrador');
+    // Only administrators can request the unfiltered channel inventory.
+    const includeInactive = isAdmin && q.includeInactive === '1';
 
     const rows = db
       .prepare(
@@ -1118,7 +1121,8 @@ export function registerApiRoutes(
 
     const search = (q.q || '').trim().toLowerCase();
     const filtered = rows.filter((ch) => {
-      if (q.includeInactive !== '1' && (Number(ch.is_active) === 0 || Number(ch.playlist_active) === 0)) {
+      if (!includeInactive && Number(ch.is_published) !== 1) return false;
+      if (!includeInactive && (Number(ch.is_active) === 0 || Number(ch.playlist_active) === 0)) {
         return false;
       }
       if (q.categoryId && Number(ch.category_id) !== Number(q.categoryId)) return false;
@@ -1137,7 +1141,7 @@ export function registerApiRoutes(
          JOIN TVChannels ch ON ch.id = h.channel_id
          JOIN Playlists p ON p.id = ch.playlist_id
          LEFT JOIN TVCategories cat ON cat.id = ch.category_id
-         WHERE h.user_id = ? AND h.channel_id IS NOT NULL AND ch.is_active = 1 AND p.is_active = 1
+         WHERE h.user_id = ? AND h.channel_id IS NOT NULL AND ch.is_published = 1 AND ch.is_active = 1 AND p.is_active = 1
          ORDER BY h.last_played_at DESC
          LIMIT 10`
       )
@@ -1153,6 +1157,7 @@ export function registerApiRoutes(
       categoryId?: number;
       useProxy?: boolean;
       isActive?: boolean;
+      isPublished?: boolean;
       tvgLogo?: string;
     };
     const existing = db.prepare('SELECT id FROM TVChannels WHERE id = ?').get(id);
@@ -1171,6 +1176,7 @@ export function registerApiRoutes(
     }
     if (body.useProxy !== undefined) db.prepare('UPDATE TVChannels SET use_proxy = ? WHERE id = ?').run(body.useProxy ? 1 : 0, id);
     if (body.isActive !== undefined) db.prepare('UPDATE TVChannels SET is_active = ? WHERE id = ?').run(body.isActive ? 1 : 0, id);
+    if (body.isPublished !== undefined) db.prepare('UPDATE TVChannels SET is_published = ? WHERE id = ?').run(body.isPublished ? 1 : 0, id);
     if (body.tvgLogo !== undefined) db.prepare('UPDATE TVChannels SET tvg_logo = ? WHERE id = ?').run(body.tvgLogo.trim(), id);
 
     return { channel: db.prepare('SELECT * FROM TVChannels WHERE id = ?').get(id) };
