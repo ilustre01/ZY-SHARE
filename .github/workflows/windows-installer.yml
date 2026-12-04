@@ -34,6 +34,7 @@ jobs:
         run: npm run lint
 
       - name: Install FFmpeg for integration tests
+        id: ffmpeg
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -42,7 +43,9 @@ jobs:
           $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $ffmpeg) { throw 'Chocolatey instaló FFmpeg, pero no se encontró ffmpeg.exe.' }
           $ffmpegBin = Split-Path $ffmpeg.FullName -Parent
+          if (-not (Test-Path (Join-Path $ffmpegBin 'ffprobe.exe'))) { throw 'No se encontró ffprobe.exe junto a ffmpeg.exe.' }
           Add-Content -Path $env:GITHUB_PATH -Value $ffmpegBin
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "ffmpeg_dir=$ffmpegBin"
           $env:PATH = "$ffmpegBin;$env:PATH"
           & $ffmpeg.FullName -version
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg no pudo ejecutarse en el runner.' }
@@ -74,6 +77,22 @@ jobs:
           $licenseDir = Join-Path $app 'licenses'
           New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
           if (Test-Path (Join-Path $nodeHome 'LICENSE')) { Copy-Item (Join-Path $nodeHome 'LICENSE') (Join-Path $licenseDir 'Node.js-LICENSE.txt') -Force }
+
+          # Bundle FFmpeg/FFprobe and the adjacent DLLs so thumbnails, metadata
+          # extraction and transcoding work on Windows PCs without a system install.
+          $ffmpegDir = '${{ steps.ffmpeg.outputs.ffmpeg_dir }}'
+          if (-not (Test-Path (Join-Path $ffmpegDir 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $ffmpegDir 'ffprobe.exe'))) {
+            throw "El directorio de FFmpeg no está completo: $ffmpegDir"
+          }
+          $bundledFfmpeg = Join-Path $runtime 'ffmpeg'
+          New-Item -ItemType Directory -Force -Path $bundledFfmpeg | Out-Null
+          Copy-Item (Join-Path $ffmpegDir '*') $bundledFfmpeg -Recurse -Force
+          $ffmpegRoot = Split-Path $ffmpegDir -Parent
+          $ffmpegLicenses = Get-ChildItem -Path $ffmpegRoot -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(LICENSE|COPYING|GPL|LGPL)' }
+          foreach ($license in $ffmpegLicenses) {
+            Copy-Item $license.FullName (Join-Path $licenseDir ("FFmpeg-" + $license.Name)) -Force
+          }
 
           Push-Location $app
           try { npm install --omit=dev --no-audit --no-fund }
