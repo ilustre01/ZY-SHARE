@@ -59,20 +59,28 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
   async function loadAll() {
     setLoading(true);
     try {
-      const [chRes, catRes, plRes] = await Promise.all([
-        apiFetch<{ channels: TVChannel[]; recentChannels: TVChannel[] }>(
-          `/api/livetv/channels?includeInactive=${mode === 'channels' ? '1' : '0'}`
-        ),
-        apiFetch<{ categories: TVCategory[] }>('/api/livetv/categories'),
-        apiFetch<{ playlists: PlaylistRecord[] }>('/api/livetv/playlists'),
-      ]);
-      setChannels(chRes.channels);
-      setRecentChannels(chRes.recentChannels);
-      setCategories(catRes.categories);
-      setPlaylists(plRes.playlists);
-      if (!activeChannel && chRes.channels.length > 0) {
-        const firstActive = chRes.channels.find((c) => c.is_active === 1);
-        if (firstActive) setActiveChannel(firstActive);
+      // Load only the data required by the current view. The admin channel
+      // inventory can be very large; fetching playlists there was unnecessary.
+      if (mode === 'playlists') {
+        const plRes = await apiFetch<{ playlists: PlaylistRecord[] }>('/api/livetv/playlists');
+        setPlaylists(plRes.playlists);
+      } else {
+        const requests: Array<Promise<unknown>> = [
+          apiFetch<{ channels: TVChannel[]; recentChannels: TVChannel[] }>(
+            `/api/livetv/channels?includeInactive=${mode === 'channels' ? '1' : '0'}`
+          ),
+          apiFetch<{ categories: TVCategory[] }>('/api/livetv/categories'),
+        ];
+        const [chValue, catValue] = await Promise.all(requests);
+        const chRes = chValue as { channels: TVChannel[]; recentChannels: TVChannel[] };
+        const catRes = catValue as { categories: TVCategory[] };
+        setChannels(chRes.channels);
+        setRecentChannels(chRes.recentChannels);
+        setCategories(catRes.categories);
+        if (!activeChannel && chRes.channels.length > 0) {
+          const firstActive = chRes.channels.find((c) => c.is_active === 1);
+          if (firstActive) setActiveChannel(firstActive);
+        }
       }
     } finally {
       setLoading(false);
