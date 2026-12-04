@@ -199,6 +199,17 @@ export async function generateThumbnailForMedia(
       );
       return fs.existsSync(outPath) ? outPath : '';
     } catch {
+      // Continue with a waveform poster when the file has no embedded cover art.
+    }
+
+    try {
+      await execFileAsync(
+        getFfmpegPath(),
+        ['-y', '-i', filePath, '-filter_complex', 'showwavespic=s=640x640:colors=0x8B5CF6', '-frames:v', '1', '-q:v', '4', outPath],
+        { timeout: 15_000 }
+      );
+      return fs.existsSync(outPath) ? outPath : '';
+    } catch {
       return '';
     }
   }
