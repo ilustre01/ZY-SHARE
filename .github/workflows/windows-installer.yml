@@ -37,30 +37,43 @@ jobs:
       - name: Run TypeScript checks
         run: npm run lint
 
-      - name: Install FFmpeg for integration tests
+      - name: Download and verify FFmpeg for integration tests
         id: ffmpeg
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ffmpeg = $null
-          $lastExitCode = 1
-          for ($attempt = 1; $attempt -le 4; $attempt++) {
-            $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($ffmpeg) { break }
-            Write-Host "Instalando FFmpeg (intento $attempt de 4)..."
-            choco install ffmpeg --yes --no-progress
-            $lastExitCode = $LASTEXITCODE
-            $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($ffmpeg) { break }
-            if ($attempt -lt 4) {
+          $archiveUrl = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+          $checksumUrl = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials.zip'
+          $checksumFile = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials.zip.sha256'
+          $downloaded = $false
+          for ($attempt = 1; $attempt -le 4 -and -not $downloaded; $attempt++) {
+            try {
+              Write-Host "Descargando FFmpeg del proveedor oficial (intento $attempt de 4)..."
+              Invoke-WebRequest -Uri $archiveUrl -OutFile $archive -TimeoutSec 900
+              Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumFile -TimeoutSec 60
+              if ((Get-Item $archive).Length -lt 10MB) { throw 'El archivo ZIP descargado es demasiado pequeño.' }
+              $downloaded = $true
+            } catch {
+              if ($attempt -eq 4) { throw "No se pudo descargar FFmpeg desde el proveedor oficial: $($_.Exception.Message)" }
               $delay = 10 * $attempt
-              Write-Warning "Chocolatey no entregó FFmpeg (código $lastExitCode). Reintento en $delay segundos."
+              Write-Warning "Falló la descarga del archivo de FFmpeg. Reintento en $delay segundos."
               Start-Sleep -Seconds $delay
             }
           }
-          if (-not $ffmpeg) { throw "No se pudo instalar FFmpeg para las pruebas tras 4 intentos. Último código: $lastExitCode" }
+
+          $expectedHash = [regex]::Match((Get-Content -Raw $checksumFile), '(?i)\b[a-f0-9]{64}\b').Value.ToLowerInvariant()
+          if (-not $expectedHash) { throw 'El proveedor no devolvió un SHA-256 válido para FFmpeg.' }
+          $actualHash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) { throw "La verificación SHA-256 de FFmpeg falló. Esperado: $expectedHash; obtenido: $actualHash" }
+
+          $extractDir = Join-Path $env:RUNNER_TEMP 'ffmpeg-release-essentials'
+          if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
+          Expand-Archive -Path $archive -DestinationPath $extractDir -Force
+          $ffmpeg = Get-ChildItem -Path $extractDir -Filter 'ffmpeg.exe' -File -Recurse | Select-Object -First 1
+          if (-not $ffmpeg) { throw 'El ZIP de FFmpeg no contiene ffmpeg.exe.' }
           $ffmpegBin = Split-Path $ffmpeg.FullName -Parent
-          if (-not (Test-Path (Join-Path $ffmpegBin 'ffprobe.exe'))) { throw 'No se encontró ffprobe.exe junto a ffmpeg.exe.' }
+          if (-not (Test-Path (Join-Path $ffmpegBin 'ffprobe.exe'))) { throw 'El ZIP de FFmpeg no contiene ffprobe.exe junto a ffmpeg.exe.' }
           Add-Content -Path $env:GITHUB_PATH -Value $ffmpegBin
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ffmpeg_dir=$ffmpegBin"
           $env:PATH = "$ffmpegBin;$env:PATH"
@@ -129,31 +142,43 @@ jobs:
           New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/winsw/winsw/v2.14.2/LICENSE.txt' -OutFile (Join-Path $licenseDir 'WinSW-MIT-LICENSE.txt')
 
-      - name: Install Inno Setup
+      - name: Download and verify Inno Setup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          $installed = Test-Path $iscc
-          $lastExitCode = 1
-          for ($attempt = 1; $attempt -le 4 -and -not $installed; $attempt++) {
-            Write-Host "Instalando Inno Setup (intento $attempt de 4)..."
-            choco install innosetup --yes --no-progress
-            $lastExitCode = $LASTEXITCODE
-            $installed = Test-Path $iscc
-            if (-not $installed -and $attempt -lt 4) {
-              $delay = 10 * $attempt
-              Write-Warning "Chocolatey no entregó Inno Setup (código $lastExitCode). Reintento en $delay segundos."
-              Start-Sleep -Seconds $delay
-            }
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -Uri $url -OutFile $installer -TimeoutSec 300
+          $signature = Get-AuthenticodeSignature -FilePath $installer
+          if ($signature.Status -ne 'Valid') { throw "La firma digital de Inno Setup no es válida: $($signature.Status)" }
+          if ($signature.SignerCertificate.Subject -notmatch 'Pyrsys B\.V\.') {
+            throw "El editor de la firma de Inno Setup no coincide con Pyrsys B.V.: $($signature.SignerCertificate.Subject)"
           }
-          if (-not $installed) { throw "No se pudo instalar Inno Setup tras 4 intentos. Último código: $lastExitCode" }
+
+          $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "La instalación de Inno Setup terminó con código $($process.ExitCode)." }
+          $compilerCandidates = @(
+            (Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 7\ISCC.exe')
+          )
+          $iscc = $compilerCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'Inno Setup se instaló, pero no se encontró ISCC.exe.' }
+          Add-Content -Path $env:GITHUB_PATH -Value (Split-Path $iscc -Parent)
 
       - name: Compile installer
         shell: pwsh
         run: |
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { throw 'No se encontró ISCC.exe de Inno Setup.' }
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $compilerCandidates = @(
+              (Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe'),
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 7\ISCC.exe'),
+              (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
+            )
+            $iscc = $compilerCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'No se encontró ISCC.exe de Inno Setup 7/6.' }
           New-Item -ItemType Directory -Force -Path 'dist\installer' | Out-Null
           Push-Location 'installer'
           try {
