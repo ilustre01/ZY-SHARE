@@ -847,18 +847,22 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
               Sin canales importados todavía
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Importa una lista M3U o una transmisión HLS M3U8 para comenzar a ver televisión en vivo. Las listas externas requieren conectividad a Internet en el servidor o cliente.
+              {isAdmin
+                ? 'Importa una lista M3U o una transmisión HLS M3U8 para comenzar a ver televisión en vivo. Las listas externas requieren conectividad a Internet en el servidor o cliente.'
+                : 'Todavía no hay canales publicados. El administrador del servidor agregará los canales disponibles para los usuarios.'}
             </p>
-            <div>
-              <button
-                type="button"
-                onClick={() => onNavigateMode('playlists')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Importar lista M3U/M3U8</span>
-              </button>
-            </div>
+            {isAdmin && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateMode('playlists')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Importar lista M3U/M3U8</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       ) : (
