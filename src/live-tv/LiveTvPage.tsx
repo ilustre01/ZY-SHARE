@@ -16,6 +16,7 @@ import {
   Link2,
   FileText,
   Sliders,
+  Play,
 } from 'lucide-react';
 import { apiFetch, buildHlsProxyUrl } from '../services/api';
 import type { PlaylistRecord, TVCategory, TVChannel } from '../types/zy';
@@ -36,6 +37,8 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [adminChannelSearch, setAdminChannelSearch] = useState('');
+  const [adminChannelPage, setAdminChannelPage] = useState(0);
   const [streamError, setStreamError] = useState('');
   const [hlsLevels, setHlsLevels] = useState<Array<{ index: number; height: number; bitrate: number }>>([]);
   const [selectedHlsLevel, setSelectedHlsLevel] = useState(-1);
@@ -546,6 +549,15 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
     );
   }
 
+  // The administrator can browse the complete inventory, including disabled and unpublished channels.
+  const adminFilteredChannels = channels.filter((channel) => {
+    const query = adminChannelSearch.trim().toLocaleLowerCase();
+    return !query || `${channel.name} ${channel.group_title || ''} ${channel.playlist_name || ''}`.toLocaleLowerCase().includes(query);
+  });
+  const adminPageSize = 100;
+  const adminPageCount = Math.max(1, Math.ceil(adminFilteredChannels.length / adminPageSize));
+  const adminVisibleChannels = adminFilteredChannels.slice(adminChannelPage * adminPageSize, (adminChannelPage + 1) * adminPageSize);
+
   // ==================== CHANNELS & CATEGORIES ADMIN VIEW ====================
   if (mode === 'channels') {
     return (
@@ -592,7 +604,22 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
           </form>
         )}
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] overflow-x-auto">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] overflow-hidden">
+          <div className="p-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">Inventario completo de canales</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{adminFilteredChannels.length.toLocaleString()} canales · se muestran {adminVisibleChannels.length} por página</p>
+            </div>
+            <input
+              type="search"
+              value={adminChannelSearch}
+              onChange={(e) => { setAdminChannelSearch(e.target.value); setAdminChannelPage(0); }}
+              placeholder="Buscar por canal, grupo o lista..."
+              aria-label="Buscar en todos los canales"
+              className="w-full sm:w-80 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
+            />
+          </div>
+          <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
@@ -606,14 +633,14 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {channels.length === 0 ? (
+              {adminFilteredChannels.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-500 dark:text-slate-400">
                     No hay canales registrados. Importa primero una lista M3U/M3U8.
                   </td>
                 </tr>
               ) : (
-                channels.map((ch) => (
+                adminVisibleChannels.map((ch) => (
                   <tr key={ch.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/40">
                     <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">{ch.name}</td>
                     <td className="py-3 px-4">
@@ -683,8 +710,18 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
                         </button>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
                       {isAdmin && (
+                        <>
+                        <button
+                          type="button"
+                          onClick={() => { setActiveChannel(ch); onNavigateMode('livetv'); }}
+                          title={`Reproducir ${ch.name} en el panel de TV`}
+                          aria-label={`Reproducir canal ${ch.name}`}
+                          className="p-1.5 rounded text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                        </button>
                         <button
                           type="button"
                           onClick={async () => {
@@ -696,6 +733,7 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -703,6 +741,16 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
               )}
             </tbody>
           </table>
+          </div>
+          {adminPageCount > 1 && (
+            <div className="px-4 py-3 flex items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Página {adminChannelPage + 1} de {adminPageCount}</span>
+              <div className="flex gap-2">
+                <button type="button" disabled={adminChannelPage === 0} onClick={() => setAdminChannelPage((page) => Math.max(0, page - 1))} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs disabled:opacity-40">Anterior</button>
+                <button type="button" disabled={adminChannelPage + 1 >= adminPageCount} onClick={() => setAdminChannelPage((page) => Math.min(adminPageCount - 1, page + 1))} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs disabled:opacity-40">Siguiente</button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
