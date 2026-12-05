@@ -897,13 +897,13 @@ export function AdminConsolePage({
               </div>
             </div>
 
-            {libraries.length > 0 && newRoleName !== 'Administrador' && (
+            {libraries.some((library) => Number(library.is_private ?? 0) === 1) && newRoleName !== 'Administrador' && (
               <div>
                 <p className="text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
                   Bibliotecas autorizadas (sin marcar = acceso a todas)
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {libraries.map((lib) => {
+                  {libraries.filter((library) => Number(library.is_private ?? 0) === 1).map((lib) => {
                     const checked = newAllowedLibs.includes(lib.id);
                     return (
                       <label key={lib.id} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
