@@ -180,7 +180,7 @@ export async function scanLibrary(
   const seenPaths = new Set<string>();
 
   const existingRows = db
-    .prepare('SELECT id, file_path, file_mtime_ms, size_bytes, is_missing, thumbnail_path, metadata_json FROM MediaFiles WHERE library_id = ?')
+    .prepare('SELECT id, file_path, file_mtime_ms, size_bytes, is_missing, thumbnail_path, metadata_json, media_type FROM MediaFiles WHERE library_id = ?')
     .all(lib.id) as Array<{
     id: number;
     file_path: string;
@@ -189,6 +189,7 @@ export async function scanLibrary(
     is_missing: number;
     thumbnail_path: string;
     metadata_json: string;
+    media_type: string;
   }>;
   const existingByPath = new Map(existingRows.map((r) => [r.file_path, r]));
 
@@ -220,8 +221,12 @@ export async function scanLibrary(
       existing &&
       existing.file_mtime_ms === stat.mtimeMs &&
       existing.size_bytes === stat.size &&
-      existing.is_missing === 0
+      existing.is_missing === 0 &&
+      existing.media_type === mediaType
     ) {
+      // Reconcile catalog records even for unchanged files. Earlier versions
+      // could leave Movies/Series rows missing after a library category change.
+      syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext);
       // Keep the scan incremental, but retry metadata/artwork jobs for files
       // that were first indexed while FFmpeg was unavailable.
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(
@@ -236,11 +241,29 @@ export async function scanLibrary(
     }
 
     if (existing) {
+      if (existing.media_type !== mediaType) {
+        // Remove stale type-specific catalog rows before reclassifying a file.
+        if (existing.media_type === 'movie') {
+          db.prepare('DELETE FROM Movies WHERE media_file_id = ?').run(existing.id);
+        } else if (existing.media_type === 'episode') {
+          const oldEpisode = db.prepare('SELECT series_id, season_id FROM Episodes WHERE media_file_id = ?').get(existing.id) as
+            | { series_id: number; season_id: number }
+            | undefined;
+          db.prepare('DELETE FROM Episodes WHERE media_file_id = ?').run(existing.id);
+          if (oldEpisode) {
+            db.prepare('DELETE FROM Seasons WHERE id = ? AND NOT EXISTS (SELECT 1 FROM Episodes WHERE season_id = ?)').run(oldEpisode.season_id, oldEpisode.season_id);
+            db.prepare('DELETE FROM Series WHERE id = ? AND NOT EXISTS (SELECT 1 FROM Episodes WHERE series_id = ?)').run(oldEpisode.series_id, oldEpisode.series_id);
+          }
+        }
+      }
       db.prepare(
         `UPDATE MediaFiles
-         SET size_bytes = ?, file_mtime_ms = ?, mime_type = ?, subtitles_json = ?, is_missing = 0, updated_at = datetime('now')
+         SET file_name = ?, relative_path = ?, media_type = ?, extension = ?, size_bytes = ?,
+             file_mtime_ms = ?, mime_type = ?, subtitles_json = ?, is_missing = 0,
+             updated_at = datetime('now')
          WHERE id = ?`
-      ).run(stat.size, stat.mtimeMs, mimeType, JSON.stringify(subtitles), existing.id);
+      ).run(fileName, relativePath, mediaType, ext, stat.size, stat.mtimeMs, mimeType, JSON.stringify(subtitles), existing.id);
+      syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext);
       progress.updatedFiles += 1;
       enqueueProbe(db, existing.id, fullPath, mediaType);
     } else {
