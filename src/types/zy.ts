@@ -36,6 +36,8 @@ export interface LibraryRecord {
   last_scan_at: string | null;
   item_count: number;
   created_at: string;
+  is_private?: number;
+  show_recent?: number;
 }
 
 export interface SubtitleTrack {
@@ -262,6 +264,7 @@ export type AppSection =
   | 'dashboard'
   | 'libraries'
   | 'users'
+  | 'announcements'
   | 'devices'
   | 'sessions'
   | 'transcoding'
