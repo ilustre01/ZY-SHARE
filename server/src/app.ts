@@ -37,6 +37,12 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
     bodyLimit: 64 * 1024 * 1024, // 64MB for M3U imports & local media uploads
   });
 
+  // Pass raw media-upload bodies through as streams so large videos do not
+  // need to be expanded into base64 JSON or held entirely in memory.
+  app.addContentTypeParser('application/octet-stream', (_request, payload, done) => {
+    done(null, payload);
+  });
+
   // Release SQLite handles when the HTTP server shuts down. This is required
   // on Windows, where an open SQLite file cannot be removed during test cleanup
   // or application upgrades.
