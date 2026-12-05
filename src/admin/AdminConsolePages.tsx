@@ -591,15 +591,26 @@ export function AdminConsolePage({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={libCreateIfMissing}
-                    onChange={(e) => setLibCreateIfMissing(e.target.checked)}
-                    className="rounded accent-blue-600"
-                  />
-                  <span>Crear carpeta si no existe todavía en el disco</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={libCreateIfMissing}
+                      onChange={(e) => setLibCreateIfMissing(e.target.checked)}
+                      className="rounded accent-blue-600"
+                    />
+                    <span>Crear carpeta si no existe todavía en el disco</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={libIsPrivate}
+                      onChange={(e) => setLibIsPrivate(e.target.checked)}
+                      className="rounded accent-blue-600"
+                    />
+                    <span>Crear como biblioteca privada</span>
+                  </label>
+                </div>
                 <button
                   type="submit"
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium"
@@ -662,6 +673,12 @@ export function AdminConsolePage({
             </div>
           )}
 
+          {uploadProgress && (
+            <div className="p-3 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/20 text-sm text-blue-700 dark:text-blue-300">
+              {uploadProgress}
+            </div>
+          )}
+
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] overflow-hidden">
             {libraries.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
@@ -684,16 +701,66 @@ export function AdminConsolePage({
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
                           <Upload className="w-3.5 h-3.5" />
-                          <span>Subir archivo</span>
+                          <span>Subir archivos</span>
                           <input
                             type="file"
+                            multiple
                             className="hidden"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) void handleUploadToLibrary(lib.id, file);
+                              const files = Array.from(e.currentTarget.files || []);
+                              if (files.length) void handleUploadFilesToLibrary(lib.id, files);
+                              e.currentTarget.value = '';
                             }}
                           />
                         </label>
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>Subir carpeta completa</span>
+                          <input
+                            type="file"
+                            multiple
+                            className="hidden"
+                            ref={(element) => {
+                              element?.setAttribute('webkitdirectory', '');
+                              element?.setAttribute('directory', '');
+                            }}
+                            onChange={(e) => {
+                              const files = Array.from(e.currentTarget.files || []);
+                              if (files.length) void handleUploadFilesToLibrary(lib.id, files);
+                              e.currentTarget.value = '';
+                            }}
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Number(lib.show_recent ?? 1) === 1}
+                            onChange={(e) => void handleToggleLibraryRecent(lib, e.target.checked)}
+                            className="rounded accent-blue-600"
+                          />
+                          <span>Mostrar en Novedades</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Number(lib.is_private ?? 0) === 1}
+                            onChange={(e) => void handleToggleLibraryPrivacy(lib, e.target.checked)}
+                            className="rounded accent-blue-600"
+                          />
+                          <span>Privada</span>
+                        </label>
+                        {Number(lib.is_private ?? 0) === 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAccessUserIds(users.filter((account) => account.allowedLibraryIds.includes(lib.id)).map((account) => account.id));
+                              setAccessLibraryId(accessLibraryId === lib.id ? null : lib.id);
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-violet-300 dark:border-violet-800 text-xs font-medium text-violet-700 dark:text-violet-300"
+                          >
+                            Autorizar usuarios
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={async () => {
@@ -722,6 +789,30 @@ export function AdminConsolePage({
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                      </div>
+                    )}
+                    {isAdmin && Number(lib.is_private ?? 0) === 1 && accessLibraryId === lib.id && (
+                      <div className="w-full mt-3 p-4 rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/70 dark:bg-violet-950/20 space-y-3">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white">Acceso a «{lib.name}»</p>
+                          <p className="text-xs text-slate-600 dark:text-slate-400">Marca únicamente las cuentas que pueden ver esta biblioteca privada.</p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {users.filter((account) => account.roleName !== 'Administrador').map((account) => (
+                            <label key={account.id} className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-violet-200 dark:border-violet-900/60 bg-white dark:bg-[#0B1120] text-xs cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={selectedAccessUserIds.includes(account.id)}
+                                onChange={() => setSelectedAccessUserIds((previous) => previous.includes(account.id) ? previous.filter((id) => id !== account.id) : [...previous, account.id])}
+                              />
+                              <span>{account.displayName} (@{account.username})</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => setAccessLibraryId(null)} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Cancelar</button>
+                          <button type="button" onClick={() => void handleSavePrivateAccess(lib.id)} className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold">Guardar permisos</button>
+                        </div>
                       </div>
                     )}
                   </div>
