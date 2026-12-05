@@ -568,18 +568,25 @@ export function registerApiRoutes(
 
     const recentlyAdded = db
       .prepare(
-        `SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec, m.width, m.height, m.size_bytes, m.thumbnail_path, m.created_at,
-                mv.id as movie_id, mv.title as movie_title, mv.year as movie_year, mv.resolution,
-                ep.id as episode_id, ep.title as episode_title, ep.season_number, ep.episode_number,
-                sr.id as series_id, sr.title as series_title
-         FROM MediaFiles m
-         JOIN Libraries l ON l.id = m.library_id
-         LEFT JOIN Movies mv ON mv.media_file_id = m.id
-         LEFT JOIN Episodes ep ON ep.media_file_id = m.id
-         LEFT JOIN Series sr ON sr.id = ep.series_id
-         WHERE m.is_missing = 0 AND l.show_recent = 1 AND m.library_id IN (${placeholders})
-         ORDER BY m.created_at DESC
-         LIMIT 16`
+        `WITH ranked_recent AS (
+           SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec,
+                  m.width, m.height, m.size_bytes, m.thumbnail_path, m.created_at,
+                  l.category as library_category,
+                  mv.id as movie_id, mv.title as movie_title, mv.year as movie_year, mv.resolution,
+                  ep.id as episode_id, ep.title as episode_title, ep.season_number, ep.episode_number,
+                  sr.id as series_id, sr.title as series_title,
+                  ROW_NUMBER() OVER (PARTITION BY l.category ORDER BY m.created_at DESC, m.id DESC) as recent_rank
+           FROM MediaFiles m
+           JOIN Libraries l ON l.id = m.library_id
+           LEFT JOIN Movies mv ON mv.media_file_id = m.id
+           LEFT JOIN Episodes ep ON ep.media_file_id = m.id
+           LEFT JOIN Series sr ON sr.id = ep.series_id
+           WHERE m.is_missing = 0 AND l.show_recent = 1 AND m.library_id IN (${placeholders})
+         )
+         SELECT * FROM ranked_recent
+         WHERE recent_rank <= 10
+         ORDER BY created_at DESC, media_file_id DESC
+         LIMIT 60`
       )
       .all(...allowedIds);
 
