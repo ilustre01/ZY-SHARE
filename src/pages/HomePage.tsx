@@ -161,14 +161,16 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
             <p className="text-sm text-slate-600 dark:text-slate-400">
               Carga tus propias listas M3U/M3U8 por URL, archivo o texto pegado para ver televisión en vivo.
             </p>
-            <button
-              type="button"
-              onClick={() => onNavigate('playlists')}
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline pt-1"
-            >
-              <span>Gestionar listas M3U</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate('playlists')}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline pt-1"
+              >
+                <span>Gestionar listas M3U</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
