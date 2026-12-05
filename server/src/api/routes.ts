@@ -605,11 +605,17 @@ export function registerApiRoutes(
       )
       .all(...allowedIds);
 
-    const favorites = db
+    const favorites = (db
       .prepare(
         `SELECT f.target_type, f.target_id,
                 m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.duration_sec,
-                mv.title as movie_title, sr.title as series_title
+                mv.title as movie_title, sr.title as series_title,
+                CASE
+                  WHEN f.target_type = 'media' THEN m.library_id
+                  WHEN f.target_type = 'movie' THEN (SELECT mf.library_id FROM Movies fm JOIN MediaFiles mf ON mf.id = fm.media_file_id WHERE fm.id = f.target_id)
+                  WHEN f.target_type = 'series' THEN sr.library_id
+                  ELSE NULL
+                END as library_id
          FROM Favorites f
          LEFT JOIN MediaFiles m ON f.target_type = 'media' AND m.id = f.target_id
          LEFT JOIN Movies mv ON (f.target_type = 'movie' AND mv.id = f.target_id) OR (mv.media_file_id = m.id)
@@ -617,13 +623,20 @@ export function registerApiRoutes(
          WHERE f.user_id = ?
          ORDER BY f.created_at DESC`
       )
-      .all(user.id);
+      .all(user.id) as Array<Record<string, unknown>>)
+      .filter((item) => item.library_id == null || canAccessLibrary(user, Number(item.library_id)));
 
-    const myList = db
+    const myList = (db
       .prepare(
         `SELECT ml.target_type, ml.target_id,
                 m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.duration_sec,
-                mv.title as movie_title, sr.title as series_title
+                mv.title as movie_title, sr.title as series_title,
+                CASE
+                  WHEN ml.target_type = 'media' THEN m.library_id
+                  WHEN ml.target_type = 'movie' THEN (SELECT mf.library_id FROM Movies fm JOIN MediaFiles mf ON mf.id = fm.media_file_id WHERE fm.id = ml.target_id)
+                  WHEN ml.target_type = 'series' THEN sr.library_id
+                  ELSE NULL
+                END as library_id
          FROM MyList ml
          LEFT JOIN MediaFiles m ON ml.target_type = 'media' AND m.id = ml.target_id
          LEFT JOIN Movies mv ON (ml.target_type = 'movie' AND mv.id = ml.target_id) OR (mv.media_file_id = m.id)
@@ -631,7 +644,8 @@ export function registerApiRoutes(
          WHERE ml.user_id = ?
          ORDER BY ml.created_at DESC`
       )
-      .all(user.id);
+      .all(user.id) as Array<Record<string, unknown>>)
+      .filter((item) => item.library_id == null || canAccessLibrary(user, Number(item.library_id)));
 
     // Recommendations purely derived from items actually inside user's authorized library
     const recommendations = db
