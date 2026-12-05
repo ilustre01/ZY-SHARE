@@ -28,6 +28,7 @@ import {
   Search,
   MonitorPlay,
   ChevronLeft,
+  Megaphone,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { ZyShareLogo } from './components/ZyShareLogo';
@@ -73,6 +74,13 @@ export default function App() {
         setAuthStatus({ loading: false, initialized: true, envPasscodeActive: false });
       });
   }, []);
+
+  useEffect(() => {
+    const isAdminUser = Boolean(user?.permissions.admin || user?.roleName === 'Administrador');
+    if (user && !isAdminUser && section === 'playlists') {
+      setSection('livetv');
+    }
+  }, [user?.id, user?.permissions.admin, user?.roleName, section]);
 
   useEffect(() => {
     const token = getAuthToken();
@@ -162,7 +170,7 @@ export default function App() {
     { id: 'music', label: 'Música', icon: Music },
     { id: 'videos', label: 'Vídeos', icon: Video },
     { id: 'livetv', label: 'ZY LIVE TV', icon: Tv },
-    { id: 'playlists', label: 'Listas M3U/M3U8', icon: ListVideo },
+    ...(isAdmin ? [{ id: 'playlists' as AppSection, label: 'Listas M3U/M3U8', icon: ListVideo }] : []),
   ];
 
   const adminNav: Array<{ id: AppSection; label: string; icon: typeof Home }> = isAdmin
@@ -171,6 +179,7 @@ export default function App() {
         { id: 'libraries', label: 'Bibliotecas', icon: FolderOpen },
         { id: 'channels', label: 'Canales TV', icon: Sliders },
         { id: 'users', label: 'Usuarios', icon: Users },
+        { id: 'announcements', label: 'Anuncios', icon: Megaphone },
         { id: 'devices', label: 'Dispositivos', icon: MonitorSmartphone },
         { id: 'sessions', label: 'Sesiones', icon: KeyRound },
         { id: 'transcoding', label: 'Transcodificación', icon: Cpu },
@@ -385,7 +394,7 @@ export default function App() {
             />
           )}
 
-          {(section === 'livetv' || section === 'playlists' || section === 'channels') && (
+          {(section === 'livetv' || (section === 'playlists' && isAdmin) || (section === 'channels' && isAdmin)) && (
             <LiveTvPage
               mode={section}
               isAdmin={isAdmin}
@@ -396,6 +405,7 @@ export default function App() {
           {(section === 'dashboard' ||
             section === 'libraries' ||
             section === 'users' ||
+            section === 'announcements' ||
             section === 'devices' ||
             section === 'sessions' ||
             section === 'transcoding' ||
