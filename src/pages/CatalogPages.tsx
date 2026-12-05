@@ -434,7 +434,7 @@ export function CatalogPage({
 
       {/* Series Grid */}
       {section === 'series' && filteredSeries.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {filteredSeries.map((sr) => (
             <button
               key={sr.id}
@@ -631,7 +631,7 @@ export function CatalogPage({
 
       {/* Videos Grid */}
       {section === 'videos' && filteredMedia.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {filteredMedia.map((vid) => (
             <button
               key={vid.id}
