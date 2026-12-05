@@ -901,7 +901,7 @@ export function AdminConsolePage({
             {libraries.some((library) => Number(library.is_private ?? 0) === 1) && newRoleName !== 'Administrador' && (
               <div>
                 <p className="text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
-                  Bibliotecas autorizadas (sin marcar = acceso a todas)
+                  Bibliotecas privadas autorizadas (las bibliotecas públicas se comparten con todos los usuarios)
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {libraries.filter((library) => Number(library.is_private ?? 0) === 1).map((lib) => {
