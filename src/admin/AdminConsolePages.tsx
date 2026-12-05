@@ -18,6 +18,7 @@ import {
   XCircle,
   Copy,
   Check,
+  Megaphone,
 } from 'lucide-react';
 import { apiFetch, getStreamTicket } from '../services/api';
 import type { DashboardStats, LibraryRecord, ZyUser } from '../types/zy';
@@ -1544,6 +1545,95 @@ export function AdminConsolePage({
               title="FFprobe (extracción de metadatos)"
               detail={(diagnostics.ffmpeg as { ffprobeAvailable: boolean }).ffprobeAvailable ? 'Operativo' : 'No encontrado en PATH'}
             />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ANNOUNCEMENTS ==================== */}
+      {section === 'announcements' && isAdmin && (
+        <div className="space-y-6">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">Anuncios para los usuarios</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">Publica avisos generales que aparecerán en el Inicio de todos los usuarios registrados.</p>
+          </div>
+
+          <form onSubmit={handleCreateAnnouncement} className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-4">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">Escribir nuevo anuncio</h2>
+            <div>
+              <label htmlFor="announcement-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Título del anuncio</label>
+              <input
+                id="announcement-title"
+                required
+                maxLength={140}
+                value={announcementTitle}
+                onChange={(e) => setAnnouncementTitle(e.target.value)}
+                placeholder="Ej. Mantenimiento programado"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="announcement-message" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Mensaje para los usuarios</label>
+              <textarea
+                id="announcement-message"
+                required
+                maxLength={5000}
+                rows={5}
+                value={announcementMessage}
+                onChange={(e) => setAnnouncementMessage(e.target.value)}
+                placeholder="Escribe aquí el aviso que quieres mostrar a todos..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm resize-y"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button type="submit" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium">
+                <Megaphone className="w-4 h-4" /> Publicar anuncio
+              </button>
+            </div>
+          </form>
+
+          <div className="space-y-3">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">Historial de anuncios</h2>
+            {announcements.length === 0 ? (
+              <div className="p-8 rounded-xl border border-slate-200 dark:border-slate-800 text-center text-sm text-slate-500">Todavía no has publicado anuncios.</div>
+            ) : announcements.map((announcement) => (
+              <article key={announcement.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-semibold text-sm text-slate-900 dark:text-white">{announcement.title}</h3>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${announcement.is_active === 1 ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        {announcement.is_active === 1 ? 'Publicado' : 'Archivado'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1">{announcement.created_at}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/api/announcements/${announcement.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: announcement.is_active !== 1 }) });
+                        await loadSection();
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
+                    >
+                      {announcement.is_active === 1 ? 'Archivar' : 'Publicar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/api/announcements/${announcement.id}`, { method: 'DELETE' });
+                        await loadSection();
+                      }}
+                      aria-label={`Eliminar anuncio ${announcement.title}`}
+                      className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{announcement.message}</p>
+              </article>
+            ))}
           </div>
         </div>
       )}
