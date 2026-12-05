@@ -502,18 +502,20 @@ export function CatalogPage({
                     className="group text-left overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
                   >
                     <div className="relative aspect-square bg-gradient-to-br from-violet-950 via-slate-900 to-blue-950 flex items-center justify-center overflow-hidden">
-                      {coverTrack?.thumbnail_path ? (
+                      {musicView === 'folders' ? (
+                        <Folder className="w-12 h-12 text-blue-200/70" />
+                      ) : (
+                        <Music className="w-12 h-12 text-violet-200/80" />
+                      )}
+                      {coverTrack?.thumbnail_path && (
                         <img
                           src={buildThumbnailUrl(coverTrack.id)}
                           alt={group.title}
                           loading="lazy"
                           decoding="async"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                          className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
-                      ) : musicView === 'folders' ? (
-                        <Folder className="w-12 h-12 text-blue-200/70" />
-                      ) : (
-                        <Music className="w-12 h-12 text-violet-200/80" />
                       )}
                       <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-black/65 text-white text-[10px]">
                         {group.tracks.length} pistas
