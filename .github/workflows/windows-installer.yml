@@ -42,10 +42,23 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          choco install ffmpeg --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar FFmpeg para las pruebas: $LASTEXITCODE" }
-          $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $ffmpeg) { throw 'Chocolatey instaló FFmpeg, pero no se encontró ffmpeg.exe.' }
+          $ffmpeg = $null
+          $lastExitCode = 1
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+            $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($ffmpeg) { break }
+            Write-Host "Instalando FFmpeg (intento $attempt de 4)..."
+            choco install ffmpeg --yes --no-progress
+            $lastExitCode = $LASTEXITCODE
+            $ffmpeg = Get-ChildItem -Path "$env:ProgramData\chocolatey\lib\ffmpeg" -Filter 'ffmpeg.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($ffmpeg) { break }
+            if ($attempt -lt 4) {
+              $delay = 10 * $attempt
+              Write-Warning "Chocolatey no entregó FFmpeg (código $lastExitCode). Reintento en $delay segundos."
+              Start-Sleep -Seconds $delay
+            }
+          }
+          if (-not $ffmpeg) { throw "No se pudo instalar FFmpeg para las pruebas tras 4 intentos. Último código: $lastExitCode" }
           $ffmpegBin = Split-Path $ffmpeg.FullName -Parent
           if (-not (Test-Path (Join-Path $ffmpegBin 'ffprobe.exe'))) { throw 'No se encontró ffprobe.exe junto a ffmpeg.exe.' }
           Add-Content -Path $env:GITHUB_PATH -Value $ffmpegBin
@@ -119,8 +132,22 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar Inno Setup: $LASTEXITCODE" }
+          $ErrorActionPreference = 'Stop'
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          $installed = Test-Path $iscc
+          $lastExitCode = 1
+          for ($attempt = 1; $attempt -le 4 -and -not $installed; $attempt++) {
+            Write-Host "Instalando Inno Setup (intento $attempt de 4)..."
+            choco install innosetup --yes --no-progress
+            $lastExitCode = $LASTEXITCODE
+            $installed = Test-Path $iscc
+            if (-not $installed -and $attempt -lt 4) {
+              $delay = 10 * $attempt
+              Write-Warning "Chocolatey no entregó Inno Setup (código $lastExitCode). Reintento en $delay segundos."
+              Start-Sleep -Seconds $delay
+            }
+          }
+          if (-not $installed) { throw "No se pudo instalar Inno Setup tras 4 intentos. Último código: $lastExitCode" }
 
       - name: Compile installer
         shell: pwsh
