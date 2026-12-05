@@ -49,6 +49,7 @@ export async function proxyHlsResource(
     channelId: number;
     targetUrl?: string;
     streamTicket: string;
+    isAdmin?: boolean;
   }
 ): Promise<FastifyReply> {
   const hlsProxyEnabled = getSetting<boolean>(db, 'hlsProxyEnabled', true);
@@ -67,7 +68,7 @@ export async function proxyHlsResource(
     | { id: number; stream_url: string; is_active: number; is_published: number; playlist_active: number }
     | undefined;
 
-  if (!channel || channel.is_published !== 1 || channel.is_active === 0 || channel.playlist_active === 0) {
+  if (!channel || (!options.isAdmin && (channel.is_published !== 1 || channel.is_active === 0 || channel.playlist_active === 0))) {
     return reply.code(404).send({ error: 'Canal no encontrado, no publicado o inactivo' });
   }
 
