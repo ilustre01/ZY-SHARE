@@ -807,14 +807,16 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigateMode('playlists')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Listas M3U/M3U8</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onNavigateMode('playlists')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Listas M3U/M3U8</span>
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
