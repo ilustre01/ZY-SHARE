@@ -556,7 +556,8 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
   // The administrator can browse the complete inventory, including disabled and unpublished channels.
   const adminFilteredChannels = channels.filter((channel) => {
     const query = adminChannelSearch.trim().toLocaleLowerCase();
-    return !query || `${channel.name} ${channel.group_title || ''} ${channel.playlist_name || ''}`.toLocaleLowerCase().includes(query);
+    const searchable = `${channel.name} ${channel.group_title || ''} ${channel.playlist_name || ''} ${channel.category_name || ''}`.toLocaleLowerCase();
+    return !query || searchable.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').includes(query.normalize('NFD').replace(/[\\u0300-\\u036f]/g, ''));
   });
   const adminPageSize = 100;
   const adminPageCount = Math.max(1, Math.ceil(adminFilteredChannels.length / adminPageSize));
@@ -596,6 +597,37 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-sm text-slate-500">Cargando inventario de canales…</div>
         )}
 
+        <div className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/20 p-4 space-y-2">
+          <label htmlFor="admin-tv-channel-search" className="block text-sm font-semibold text-slate-900 dark:text-white">
+            Buscar canales de TV
+          </label>
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              id="admin-tv-channel-search"
+              type="search"
+              value={adminChannelSearch}
+              onChange={(e) => { setAdminChannelSearch(e.target.value); setAdminChannelPage(0); }}
+              placeholder="Escribe el nombre del canal, grupo, categoría o lista..."
+              aria-label="Buscar canales por nombre, grupo, categoría o lista"
+              autoComplete="off"
+              className="w-full pl-9 pr-24 py-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {adminChannelSearch && (
+              <button
+                type="button"
+                onClick={() => { setAdminChannelSearch(''); setAdminChannelPage(0); }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Limpiar
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            {adminFilteredChannels.length.toLocaleString()} resultados. La búsqueda revisa todos los canales, no solo la página visible.
+          </p>
+        </div>
+
         {isAdmin && (
           <form onSubmit={handleCreateCategory} className="flex flex-wrap items-end gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
             <div className="flex-1 min-w-[220px]">
@@ -625,14 +657,7 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
               <p className="text-sm font-semibold text-slate-900 dark:text-white">Inventario completo de canales</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">{adminFilteredChannels.length.toLocaleString()} canales · se muestran {adminVisibleChannels.length} por página</p>
             </div>
-            <input
-              type="search"
-              value={adminChannelSearch}
-              onChange={(e) => { setAdminChannelSearch(e.target.value); setAdminChannelPage(0); }}
-              placeholder="Buscar por canal, grupo o lista..."
-              aria-label="Buscar en todos los canales"
-              className="w-full sm:w-80 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
-            />
+
           </div>
           <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
