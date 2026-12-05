@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight } from 'lucide-react';
+import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight, Megaphone } from 'lucide-react';
 import { apiFetch, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem } from '../types/zy';
 import { formatDuration } from '../utils/formatters';
@@ -51,6 +51,7 @@ interface HomePageProps {
 
 export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   const [data, setData] = useState<HomeCatalogResponse | null>(null);
+  const [announcements, setAnnouncements] = useState<Array<{ id: number; title: string; message: string; created_at: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -60,6 +61,9 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
       .then((res) => setData(res))
       .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inicio'))
       .finally(() => setLoading(false));
+    apiFetch<{ announcements: Array<{ id: number; title: string; message: string; created_at: string }> }>('/api/announcements')
+      .then((res) => setAnnouncements(res.announcements))
+      .catch(() => setAnnouncements([]));
   }, []);
 
   if (loading) {
@@ -85,9 +89,36 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
 
   const hasMedia =
     (data?.recentlyAdded.length || 0) > 0 || (data?.continueWatching.length || 0) > 0;
+  const recentByCategory = new Map<string, MediaItem[]>();
+  for (const item of data?.recentlyAdded || []) {
+    const category = item.library_category || (
+      item.media_type === 'music' ? 'Música' :
+      item.media_type === 'episode' ? 'Series' :
+      item.media_type === 'movie' ? 'Películas' :
+      item.media_type === 'video' ? 'Vídeos' : 'Otros'
+    );
+    const group = recentByCategory.get(category) || [];
+    group.push(item);
+    recentByCategory.set(category, group);
+  }
 
   return (
     <div className="space-y-10">
+      {announcements.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Megaphone className="w-4 h-4 text-blue-500" />
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">Anuncios del administrador</h2>
+          </div>
+          {announcements.map((announcement) => (
+            <article key={announcement.id} className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/25 space-y-1">
+              <h3 className="font-semibold text-sm text-slate-900 dark:text-white">{announcement.title}</h3>
+              <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{announcement.message}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{announcement.created_at}</p>
+            </article>
+          ))}
+        </section>
+      )}
       {/* Hero Banner */}
       <section className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-[#0B1120] min-h-[260px] flex items-end">
         <img
@@ -255,14 +286,15 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
         </section>
       )}
 
-      {/* Recently Added */}
-      {data && data.recentlyAdded.length > 0 && (
+      {/* Recently Added, grouped by each enabled library category */}
+      {Array.from(recentByCategory.entries()).map(([category, items]) => (
         <MediaRowSection
-          title="Recién agregadas"
-          items={data.recentlyAdded}
+          key={category}
+          title={`Novedades · ${category}`}
+          items={items}
           onPlayMedia={onPlayMedia}
         />
-      )}
+      ))}
 
       {/* Most Played */}
       {data && data.mostPlayed.length > 0 && (
