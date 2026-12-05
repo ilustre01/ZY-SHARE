@@ -32,6 +32,7 @@ export interface AuthenticatedUser {
   avatar: string;
   isBlocked: boolean;
   allowedLibraryIds: number[];
+  privateLibraryIds?: number[];
   preferences: {
     theme?: 'dark' | 'light';
     smartTv?: boolean;
@@ -369,6 +370,11 @@ export function getAuthenticatedUserBySessionId(
     db.prepare(`UPDATE Devices SET last_seen_at = datetime('now') WHERE id = ?`).run(row.device_id);
   }
 
+  // Resolve the current private-library set for every authenticated request.
+  // This keeps access changes effective immediately without forcing users to
+  // delete accounts or sign in again.
+  const privateLibraryIds = (db.prepare('SELECT id FROM Libraries WHERE is_private = 1').all() as Array<{ id: number }>).map((item) => item.id);
+
   return {
     id: row.id,
     username: row.username,
@@ -379,6 +385,7 @@ export function getAuthenticatedUserBySessionId(
     avatar: row.avatar,
     isBlocked: row.is_blocked === 1,
     allowedLibraryIds: safeJsonParse<number[]>(row.allowed_library_ids_json, []),
+    privateLibraryIds,
     preferences: safeJsonParse(row.preferences_json, {}),
     sessionId: row.session_id,
     deviceId: row.device_id,
@@ -396,8 +403,11 @@ export function revokeAllUserSessions(db: DatabaseSync, userId: number): void {
 
 export function canAccessLibrary(user: AuthenticatedUser, libraryId: number): boolean {
   if (user.permissions.admin || user.roleName === 'Administrador') return true;
-  if (!user.allowedLibraryIds || user.allowedLibraryIds.length === 0) return true;
-  return user.allowedLibraryIds.includes(libraryId);
+  // All non-private libraries are shared with registered users automatically,
+  // including libraries added after their accounts were created.
+  const privateIds = user.privateLibraryIds || [];
+  if (!privateIds.includes(libraryId)) return true;
+  return (user.allowedLibraryIds || []).includes(libraryId);
 }
 
 function safeJsonParse<T>(raw: string, fallback: T): T {
