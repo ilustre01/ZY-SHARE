@@ -1232,6 +1232,7 @@ export function registerApiRoutes(
       channelId,
       targetUrl: q.url,
       streamTicket: ticket,
+      isAdmin: Boolean(user.permissions.admin || user.roleName === 'Administrador'),
     });
   });
 
