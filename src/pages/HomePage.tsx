@@ -88,7 +88,8 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   }
 
   const hasMedia =
-    (data?.recentlyAdded.length || 0) > 0 || (data?.continueWatching.length || 0) > 0;
+    (data?.recentlyAdded.length || 0) > 0 || (data?.continueWatching.length || 0) > 0 ||
+    (data?.recommendations.length || 0) > 0 || (data?.mostPlayed.length || 0) > 0;
   const recentByCategory = new Map<string, MediaItem[]>();
   for (const item of data?.recentlyAdded || []) {
     const category = item.library_category || (
