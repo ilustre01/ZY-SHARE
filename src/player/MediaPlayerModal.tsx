@@ -215,16 +215,24 @@ export function MediaPlayerModal({
       } catch { /* Fall back to the standard API */ }
     }
 
-    const request = container.requestFullscreen || (container as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }).webkitRequestFullscreen;
+    // Request fullscreen on the actual video surface. Some browsers reject a
+    // fullscreen request for a fixed modal container, while accepting the video.
+    const request = video?.requestFullscreen ||
+      (video as (HTMLVideoElement & { webkitRequestFullscreen?: () => Promise<void> }) | null)?.webkitRequestFullscreen ||
+      container.requestFullscreen;
+    const target = video?.requestFullscreen ||
+      (video as (HTMLVideoElement & { webkitRequestFullscreen?: () => Promise<void> }) | null)?.webkitRequestFullscreen
+      ? video
+      : container;
     if (request) {
       try {
-        await request.call(container);
+        await request.call(target);
         setIsFullscreen(true);
       } catch {
-        setError('El navegador no permitió activar pantalla completa. Usa el botón de pantalla completa del reproductor.');
+        setError('El navegador bloqueó la pantalla completa. Pulsa el botón desde el reproductor y comprueba que el navegador esté actualizado.');
       }
     } else {
-      setError('Este navegador no ofrece pantalla completa para este dispositivo.');
+      setError('Este navegador no permite pantalla completa en este dispositivo. Puedes usar la opción de pantalla completa del navegador.');
     }
   }
 
@@ -234,7 +242,14 @@ export function MediaPlayerModal({
       (videoRef.current as (HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }) | null)?.webkitDisplayingFullscreen
     ));
     document.addEventListener('fullscreenchange', syncFullscreen);
-    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+    const video = videoRef.current as (HTMLVideoElement & { addEventListener: (name: string, listener: () => void) => void; removeEventListener: (name: string, listener: () => void) => void }) | null;
+    video?.addEventListener('webkitbeginfullscreen', syncFullscreen);
+    video?.addEventListener('webkitendfullscreen', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      video?.removeEventListener('webkitbeginfullscreen', syncFullscreen);
+      video?.removeEventListener('webkitendfullscreen', syncFullscreen);
+    };
   }, []);
 
   useEffect(() => {
@@ -428,6 +443,7 @@ export function MediaPlayerModal({
             src={streamUrl}
             autoPlay
             playsInline
+            controls={isFullscreen}
             crossOrigin="anonymous"
             onClick={togglePlay}
             onPlay={() => setPlaying(true)}
