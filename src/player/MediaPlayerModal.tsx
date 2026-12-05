@@ -217,13 +217,11 @@ export function MediaPlayerModal({
 
     // Request fullscreen on the actual video surface. Some browsers reject a
     // fullscreen request for a fixed modal container, while accepting the video.
-    const request = video?.requestFullscreen ||
-      (video as (HTMLVideoElement & { webkitRequestFullscreen?: () => Promise<void> }) | null)?.webkitRequestFullscreen ||
-      container.requestFullscreen;
-    const target = video?.requestFullscreen ||
-      (video as (HTMLVideoElement & { webkitRequestFullscreen?: () => Promise<void> }) | null)?.webkitRequestFullscreen
-      ? video
-      : container;
+    const videoWithFullscreen = video as (HTMLVideoElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+    const useVideoTarget = Boolean(videoWithFullscreen && (videoWithFullscreen.requestFullscreen || videoWithFullscreen.webkitRequestFullscreen));
+    const target: HTMLElement = useVideoTarget && video ? video : container;
+    const targetWithFullscreen = target as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+    const request = target.requestFullscreen || targetWithFullscreen.webkitRequestFullscreen;
     if (request) {
       try {
         await request.call(target);
@@ -250,7 +248,7 @@ export function MediaPlayerModal({
       video?.removeEventListener('webkitbeginfullscreen', syncFullscreen);
       video?.removeEventListener('webkitendfullscreen', syncFullscreen);
     };
-  }, []);
+  }, [detail, mediaId]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
