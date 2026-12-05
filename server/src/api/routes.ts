@@ -384,8 +384,32 @@ export function registerApiRoutes(
   app.patch('/api/libraries/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const body = (req.body || {}) as { name?: string; category?: string; autoScan?: boolean; isPrivate?: boolean; showRecent?: boolean };
-    const existing = db.prepare('SELECT id FROM Libraries WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT id, is_private FROM Libraries WHERE id = ?').get(id) as
+      | { id: number; is_private: number }
+      | undefined;
     if (!existing) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
+
+    if (body.isPrivate !== undefined && Boolean(existing.is_private) !== body.isPrivate) {
+      // Never inherit old broad-library grants when a public library becomes
+      // private. The administrator must explicitly select each permitted user.
+      db.prepare('UPDATE Libraries SET is_private = ? WHERE id = ?').run(body.isPrivate ? 1 : 0, id);
+      const accounts = db.prepare('SELECT id, allowed_library_ids_json FROM Users').all() as
+        Array<{ id: number; allowed_library_ids_json: string }>;
+      for (const account of accounts) {
+        let currentIds: number[] = [];
+        try {
+          const parsed = JSON.parse(account.allowed_library_ids_json || '[]');
+          if (Array.isArray(parsed)) currentIds = parsed.map(Number).filter((value) => Number.isInteger(value) && value > 0);
+        } catch {
+          currentIds = [];
+        }
+        const nextIds = currentIds.filter((libraryId) => libraryId !== id);
+        if (nextIds.length !== currentIds.length) {
+          db.prepare("UPDATE Users SET allowed_library_ids_json = ?, updated_at = datetime('now') WHERE id = ?")
+            .run(JSON.stringify(nextIds), account.id);
+        }
+      }
+    }
 
     if (body.name?.trim()) {
       db.prepare('UPDATE Libraries SET name = ? WHERE id = ?').run(body.name.trim(), id);
@@ -395,9 +419,6 @@ export function registerApiRoutes(
     }
     if (body.autoScan !== undefined) {
       db.prepare('UPDATE Libraries SET auto_scan = ? WHERE id = ?').run(body.autoScan ? 1 : 0, id);
-    }
-    if (body.isPrivate !== undefined) {
-      db.prepare('UPDATE Libraries SET is_private = ? WHERE id = ?').run(body.isPrivate ? 1 : 0, id);
     }
     if (body.showRecent !== undefined) {
       db.prepare('UPDATE Libraries SET show_recent = ? WHERE id = ?').run(body.showRecent ? 1 : 0, id);
