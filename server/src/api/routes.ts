@@ -506,7 +506,7 @@ export function registerApiRoutes(
     ) {
       return reply.code(400).send({ error: 'Ruta relativa del archivo inválida' });
     }
-    const safeSegments = segments.map((part) => part.replace(/[<>:"|?*\\x00-\\x1f]/g, '_').trim()).filter(Boolean);
+    const safeSegments = segments.map((part) => part.replace(/[<>:"|?*\x00-\x1f]/g, '_').trim()).filter(Boolean);
     if (safeSegments.length === 0) return reply.code(400).send({ error: 'Nombre de archivo inválido' });
     const relativePath = safeSegments.join(path.sep);
     const targetPath = path.resolve(library.folder_path, relativePath);
