@@ -607,7 +607,7 @@ export function registerApiRoutes(
          SELECT * FROM ranked_recent
          WHERE recent_rank <= 10
          ORDER BY created_at DESC, media_file_id DESC
-         LIMIT 60`
+         LIMIT 100`
       )
       .all(...allowedIds);
 
