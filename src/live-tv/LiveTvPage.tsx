@@ -37,6 +37,7 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [adminChannelSearch, setAdminChannelSearch] = useState('');
   const [adminChannelPage, setAdminChannelPage] = useState(0);
   const [streamError, setStreamError] = useState('');
@@ -61,6 +62,7 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
 
   async function loadAll() {
     setLoading(true);
+    setLoadError('');
     try {
       // Load only the data required by the current view. The admin channel
       // inventory can be very large; fetching playlists there was unnecessary.
@@ -85,6 +87,8 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
           if (firstActive) setActiveChannel(firstActive);
         }
       }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'No se pudo cargar la información de TV.');
     } finally {
       setLoading(false);
     }
@@ -580,6 +584,17 @@ export function LiveTvPage({ mode, isAdmin, onNavigateMode }: LiveTvPageProps) {
             <span>Ver ZY LIVE TV</span>
           </button>
         </div>
+
+        {loadError && (
+          <div role="alert" className="p-4 rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3">
+            <span>No se pudo cargar el panel de canales: {loadError}</span>
+            <button type="button" onClick={() => void loadAll()} className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 font-medium">Reintentar</button>
+          </div>
+        )}
+
+        {loading && (
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-sm text-slate-500">Cargando inventario de canales…</div>
+        )}
 
         {isAdmin && (
           <form onSubmit={handleCreateCategory} className="flex flex-wrap items-end gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
