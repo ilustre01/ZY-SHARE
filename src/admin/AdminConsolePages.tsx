@@ -28,6 +28,7 @@ interface AdminConsoleProps {
     | 'dashboard'
     | 'libraries'
     | 'users'
+    | 'announcements'
     | 'devices'
     | 'sessions'
     | 'transcoding'
