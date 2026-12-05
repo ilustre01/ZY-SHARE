@@ -25,7 +25,7 @@ import { deleteDevice, listActiveSessions, listDevices, setDeviceAuthorization }
 import { getActiveScanProgress, getMimeTypeForExt, scanLibrary } from '../libraries/libraryScanner.ts';
 import { proxyHlsResource } from '../live-tv/hlsProxy.ts';
 import { createOrImportPlaylist, refreshPlaylist } from '../live-tv/liveTvService.ts';
-import { detectFfmpegCapabilities } from '../media/ffprobeService.ts';
+import { detectFfmpegCapabilities, generateThumbnailForMedia } from '../media/ffprobeService.ts';
 import { createStreamTicket } from '../security/crypto.ts';
 import { isPathInsideAnyDirectory, isPathInsideDirectory, sanitizeFolderInput } from '../security/pathGuard.ts';
 import { MemoryRateLimiter } from '../security/rateLimit.ts';
@@ -961,10 +961,26 @@ export function registerApiRoutes(
     const check = assertMediaFileAccessible(user, mediaId);
     if (!check.ok) return reply.code(check.code).send({ error: check.error });
 
-    const thumbPath = String(check.media.thumbnail_path || '');
+    let thumbPath = String(check.media.thumbnail_path || '');
     const thumbsDir = getThumbnailsDir();
+
+    // Repair stale/missing artwork lazily instead of leaving an empty poster
+    // until the user manually rescans the entire library.
     if (!thumbPath || !isPathInsideDirectory(thumbPath, thumbsDir) || !fs.existsSync(thumbPath)) {
-      return reply.code(404).send({ error: 'Miniatura no disponible' });
+      const mediaType = String(check.media.media_type || '');
+      const filePath = String(check.media.file_path || '');
+      const duration = Number(check.media.duration_sec || 0);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return reply.code(404).send({ error: 'Archivo multimedia no disponible para generar la miniatura' });
+      }
+      const generated = await generateThumbnailForMedia(mediaId, filePath, mediaType, duration);
+      if (!generated || !fs.existsSync(generated)) {
+        return reply.code(404).send({ error: 'No se pudo generar la miniatura. Comprueba que FFmpeg esté instalado y disponible.' });
+      }
+      thumbPath = generated;
+      db.prepare('UPDATE MediaFiles SET thumbnail_path = ? WHERE id = ?').run(thumbPath, mediaId);
+      db.prepare("UPDATE Movies SET poster_path = ? WHERE media_file_id = ? AND (poster_path IS NULL OR poster_path = '')").run(thumbPath, mediaId);
+      db.prepare("UPDATE Episodes SET still_path = ? WHERE media_file_id = ? AND (still_path IS NULL OR still_path = '')").run(thumbPath, mediaId);
     }
 
     reply.header('Content-Type', 'image/jpeg');
