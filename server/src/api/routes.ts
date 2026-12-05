@@ -1328,11 +1328,16 @@ export function registerApiRoutes(
   app.get('/api/announcements', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
     const rows = db.prepare(
-      user.permissions.admin || user.roleName === 'Administrador'
-        ? 'SELECT a.*, u.username as author_username FROM Announcements a LEFT JOIN Users u ON u.id = a.created_by ORDER BY a.created_at DESC LIMIT 100'
-        : "SELECT id, title, message, created_at FROM Announcements WHERE is_active = 1 ORDER BY created_at DESC LIMIT 20"
+      "SELECT id, title, message, created_at FROM Announcements WHERE is_active = 1 ORDER BY created_at DESC LIMIT 20"
     ).all();
     return { announcements: rows };
+  });
+
+  app.get('/api/admin/announcements', { preHandler: requireAdmin }, async () => {
+    const announcements = db.prepare(
+      'SELECT a.*, u.username as author_username FROM Announcements a LEFT JOIN Users u ON u.id = a.created_by ORDER BY a.created_at DESC LIMIT 100'
+    ).all();
+    return { announcements };
   });
 
   app.post('/api/announcements', { preHandler: requireAdmin }, async (req, reply) => {
