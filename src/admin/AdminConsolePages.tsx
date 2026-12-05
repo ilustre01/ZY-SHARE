@@ -60,6 +60,9 @@ export function AdminConsolePage({
   const [logs, setLogs] = useState<Array<Record<string, unknown>>>([]);
   const [backups, setBackups] = useState<Array<{ filename: string; sizeBytes: number; createdAt: string }>>([]);
   const [diagnostics, setDiagnostics] = useState<Record<string, unknown> | null>(null);
+  const [announcements, setAnnouncements] = useState<Array<{ id: number; title: string; message: string; is_active: number; created_at: string }>>([]);
+  const [announcementTitle, setAnnouncementTitle] = useState('');
+  const [announcementMessage, setAnnouncementMessage] = useState('');
   const [transcodeInfo, setTranscodeInfo] = useState<{
     capabilities: { ffmpegAvailable: boolean; ffprobeAvailable: boolean; ffmpegVersion: string; hwEncoders: string[] };
     status: { activeCount: number; jobs: Array<{ id: string; title: string; quality: string; hwAccel: string; startedAt: string }> };
@@ -75,6 +78,10 @@ export function AdminConsolePage({
   const [libCategory, setLibCategory] = useState('Películas');
   const [libPath, setLibPath] = useState('');
   const [libCreateIfMissing, setLibCreateIfMissing] = useState(false);
+  const [libIsPrivate, setLibIsPrivate] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
+  const [accessLibraryId, setAccessLibraryId] = useState<number | null>(null);
+  const [selectedAccessUserIds, setSelectedAccessUserIds] = useState<number[]>([]);
   const [fsBrowser, setFsBrowser] = useState<{
     open: boolean;
     currentPath: string;
@@ -107,9 +114,13 @@ export function AdminConsolePage({
         const l = await apiFetch<{ libraries: LibraryRecord[] }>('/api/libraries');
         setLibraries(l.libraries);
       }
-      if (section === 'users' && isAdmin) {
+      if ((section === 'users' || section === 'libraries') && isAdmin) {
         const u = await apiFetch<{ users: ZyUser[] }>('/api/admin/users');
         setUsers(u.users);
+      }
+      if (section === 'announcements' && isAdmin) {
+        const result = await apiFetch<{ announcements: Array<{ id: number; title: string; message: string; is_active: number; created_at: string }> }>('/api/admin/announcements');
+        setAnnouncements(result.announcements);
       }
       if (section === 'devices' && isAdmin) {
         const dv = await apiFetch<{ devices: Array<Record<string, unknown>> }>('/api/admin/devices');
@@ -181,6 +192,7 @@ export function AdminConsolePage({
           category: libCategory,
           folderPath: libPath,
           createIfMissing: libCreateIfMissing,
+          isPrivate: libIsPrivate,
         }),
       });
       setFeedback(
@@ -188,31 +200,105 @@ export function AdminConsolePage({
       );
       setLibName('');
       setLibPath('');
+      setLibIsPrivate(false);
       await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al crear biblioteca');
     }
   }
 
-  async function handleUploadToLibrary(libraryId: number, file: File) {
+  async function handleUploadFilesToLibrary(libraryId: number, files: File[]) {
+    if (files.length === 0) return;
     setError('');
     setFeedback('');
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const result = String(reader.result || '');
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
+    let uploaded = 0;
+    const failures: string[] = [];
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      const relativePath = file.webkitRelativePath || file.name;
+      setUploadProgress(`Subiendo ${index + 1} de ${files.length}: ${relativePath}`);
       try {
-        await apiFetch(`/api/libraries/${libraryId}/upload`, {
-          method: 'POST',
-          body: JSON.stringify({ fileName: file.name, base64Data: base64 }),
+        await apiFetch(`/api/libraries/${libraryId}/upload-file?relativePath=${encodeURIComponent(relativePath)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
         });
-        setFeedback(`Archivo "${file.name}" agregado a la biblioteca.`);
-        await loadSection();
+        uploaded += 1;
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Error al subir archivo');
+        failures.push(`${relativePath}: ${err instanceof Error ? err.message : 'error de subida'}`);
       }
-    };
-    reader.readAsDataURL(file);
+    }
+    setUploadProgress('Actualizando el catálogo de la biblioteca…');
+    try {
+      const scan = await apiFetch<{ scan: { addedFiles: number; updatedFiles: number; scannedFiles: number } }>(
+        `/api/libraries/${libraryId}/scan`,
+        { method: 'POST' }
+      );
+      setFeedback(`${uploaded} archivos subidos. Escaneo: ${scan.scan.addedFiles} nuevos y ${scan.scan.updatedFiles} actualizados.`);
+      if (failures.length) setError(`No se pudieron subir ${failures.length} archivos: ${failures.slice(0, 3).join(' · ')}`);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Los archivos se subieron, pero no se pudo completar el escaneo');
+    } finally {
+      setUploadProgress('');
+    }
+  }
+
+  async function handleToggleLibraryPrivacy(library: LibraryRecord, isPrivate: boolean) {
+    try {
+      await apiFetch(`/api/libraries/${library.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isPrivate }),
+      });
+      setFeedback(isPrivate ? `"${library.name}" ahora es privada. Ningún usuario tendrá acceso hasta que lo autorices.` : `"${library.name}" ahora es pública para los usuarios registrados.`);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar la privacidad');
+    }
+  }
+
+  async function handleToggleLibraryRecent(library: LibraryRecord, showRecent: boolean) {
+    try {
+      await apiFetch(`/api/libraries/${library.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ showRecent }),
+      });
+      setFeedback(showRecent ? 'La biblioteca volverá a aparecer en Novedades.' : 'Se ocultó esta biblioteca de Novedades; el contenido sigue disponible en su categoría.');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar Novedades');
+    }
+  }
+
+  async function handleSavePrivateAccess(libraryId: number) {
+    try {
+      await apiFetch(`/api/libraries/${libraryId}/access`, {
+        method: 'PUT',
+        body: JSON.stringify({ userIds: selectedAccessUserIds }),
+      });
+      setFeedback('Permisos de biblioteca privada actualizados. Los cambios se aplican sin volver a registrar a los usuarios.');
+      setAccessLibraryId(null);
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron guardar los permisos');
+    }
+  }
+
+  async function handleCreateAnnouncement(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await apiFetch('/api/announcements', {
+        method: 'POST',
+        body: JSON.stringify({ title: announcementTitle, message: announcementMessage }),
+      });
+      setAnnouncementTitle('');
+      setAnnouncementMessage('');
+      setFeedback('Anuncio publicado para todos los usuarios.');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo publicar el anuncio');
+    }
   }
 
   async function handleSaveSettings(patch: Record<string, unknown>, message = 'Configuración guardada') {
