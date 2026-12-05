@@ -1367,8 +1367,7 @@ export function registerApiRoutes(
   });
 
   // Announcements are broadcast to every authenticated non-admin user.
-  app.get('/api/announcements', { preHandler: requireAuth }, async (req) => {
-    const user = req.zyUser!;
+  app.get('/api/announcements', { preHandler: requireAuth }, async () => {
     const rows = db.prepare(
       "SELECT id, title, message, created_at FROM Announcements WHERE is_active = 1 ORDER BY created_at DESC LIMIT 20"
     ).all();
