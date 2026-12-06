@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight, Megaphone } from 'lucide-react';
+import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight, Megaphone, Heart } from 'lucide-react';
 import { apiFetch, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, PlaybackQueueItem } from '../types/zy';
 import { formatDuration } from '../utils/formatters';
@@ -54,6 +54,34 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   const [announcements, setAnnouncements] = useState<Array<{ id: number; title: string; message: string; created_at: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [favoriteMediaIds, setFavoriteMediaIds] = useState<Set<number>>(new Set());
+
+  async function loadFavoriteIds() {
+    try {
+      const favorites = await apiFetch<{ videos: Array<{ id: number }>; music: Array<{ id: number }> }>('/api/user/favorites');
+      setFavoriteMediaIds(new Set([...favorites.videos, ...favorites.music].map((item) => item.id)));
+    } catch {
+      setFavoriteMediaIds(new Set());
+    }
+  }
+
+  async function toggleMediaFavorite(mediaId: number) {
+    try {
+      const result = await apiFetch<{ active: boolean }>('/api/user/favorites', {
+        method: 'POST',
+        body: JSON.stringify({ targetType: 'media', targetId: mediaId }),
+      });
+      setFavoriteMediaIds((previous) => {
+        const next = new Set(previous);
+        if (result.active) next.add(mediaId);
+        else next.delete(mediaId);
+        return next;
+      });
+      window.dispatchEvent(new Event('zy:favorites-changed'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar el favorito');
+    }
+  }
 
   useEffect(() => {
     const loadHomeCatalog = (initial = false) => {
@@ -64,10 +92,14 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
         .finally(() => setLoading(false));
     };
     loadHomeCatalog(true);
+    void loadFavoriteIds();
     apiFetch<{ announcements: Array<{ id: number; title: string; message: string; created_at: string }> }>('/api/announcements')
       .then((res) => setAnnouncements(res.announcements))
       .catch(() => setAnnouncements([]));
-    const refreshFavorites = () => loadHomeCatalog(false);
+    const refreshFavorites = () => {
+      loadHomeCatalog(false);
+      void loadFavoriteIds();
+    };
     window.addEventListener('zy:favorites-changed', refreshFavorites);
     return () => window.removeEventListener('zy:favorites-changed', refreshFavorites);
   }, []);
@@ -250,45 +282,34 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
                   : 0;
 
               return (
-                <button
-                  key={item.media_file_id}
-                  type="button"
-                  onClick={() => onPlayMedia(item.media_file_id, data.continueWatching.map((entry) => ({ id: entry.media_file_id, title: entry.movie_title || entry.episode_title || entry.file_name, thumbnail_path: entry.thumbnail_path, media_type: entry.media_type as MediaItem['media_type'] })))}
-                  className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
-                >
-                  <div className="relative aspect-video bg-slate-900 overflow-hidden">
-                    {item.thumbnail_path ? (
-                      <img
-                        src={buildThumbnailUrl(item.media_file_id)}
-                        alt={title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-blue-950/60">
-                        <Film className="w-8 h-8 text-blue-400/70" />
+                <article key={item.media_file_id} className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => onPlayMedia(item.media_file_id, data.continueWatching.map((entry) => ({ id: entry.media_file_id, title: entry.movie_title || entry.episode_title || entry.file_name, thumbnail_path: entry.thumbnail_path, media_type: entry.media_type as MediaItem['media_type'] })))}
+                    className="block w-full text-left"
+                  >
+                    <div className="relative aspect-video bg-slate-900 overflow-hidden">
+                      {item.thumbnail_path ? (
+                        <img src={buildThumbnailUrl(item.media_file_id)} alt={title} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-blue-950/60"><Film className="w-8 h-8 text-blue-400/70" /></div>
+                      )}
+                      <div className="absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                        <span className="p-3 rounded-full bg-blue-600 text-white shadow-lg"><Play className="w-5 h-5 fill-current" /></span>
                       </div>
-                    )}
-                    <div className="absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                      <span className="p-3 rounded-full bg-blue-600 text-white shadow-lg">
-                        <Play className="w-5 h-5 fill-current" />
-                      </span>
+                      <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20"><div className="h-full bg-blue-500" style={{ width: `${pct}%` }} /></div>
                     </div>
-                    <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
-                      <div className="h-full bg-blue-500" style={{ width: `${pct}%` }} />
+                    <div className="p-3 pr-12">
+                      <p className="font-medium text-sm text-slate-900 dark:text-white truncate">{title}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">{formatDuration(item.position_sec)} / {formatDuration(item.duration_sec)}</p>
                     </div>
-                  </div>
-                  <div className="p-3">
-                    <p className="font-medium text-sm text-slate-900 dark:text-white truncate">{title}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                      {formatDuration(item.position_sec)} / {formatDuration(item.duration_sec)}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                  <button type="button" onClick={() => void toggleMediaFavorite(item.media_file_id)}
+                    aria-label={favoriteMediaIds.has(item.media_file_id) ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+                    className={'absolute right-2 bottom-2 p-2 rounded-lg ' + (favoriteMediaIds.has(item.media_file_id) ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                    <Heart className={'w-4 h-4 ' + (favoriteMediaIds.has(item.media_file_id) ? 'fill-current' : '')} />
+                  </button>
+                </article>            })}
           </div>
         </section>
       )}
