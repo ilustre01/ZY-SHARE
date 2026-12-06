@@ -436,7 +436,6 @@ export function registerApiRoutes(
         if (duplicate.is_active === 1) return reply.code(409).send({ error: 'Esta carpeta ya está agregada a esta biblioteca' });
         sourceId = duplicate.id;
         db.prepare("UPDATE MediaSources SET is_active = 1, updated_at = datetime('now') WHERE id = ?").run(sourceId);
-        db.prepare('UPDATE MediaFiles SET is_missing = 0 WHERE source_id = ?').run(sourceId);
       } else {
         const result = db.prepare('INSERT INTO MediaSources (library_id, name, folder_path) VALUES (?, ?, ?)')
           .run(libraryId, path.basename(folderPath) || library.name, folderPath);
