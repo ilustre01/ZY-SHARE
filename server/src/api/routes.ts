@@ -1381,6 +1381,7 @@ export function registerApiRoutes(
         quality: q.quality || '720p',
         startSec: Number(q.start || 0) || 0,
         mode: q.mode,
+        mediaType: String(check.media.media_type || ''),
       });
     }
 
