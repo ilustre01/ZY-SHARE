@@ -113,6 +113,7 @@ export function CatalogPage({
       duration_sec: number;
       thumbnail_path: string;
       position_sec?: number;
+      is_favorite?: number;
     }>;
   } | null>(null);
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
@@ -289,9 +290,12 @@ export function CatalogPage({
         </button>
 
         <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            {selectedSeries.series.title}
-          </h1>
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">{selectedSeries.series.title}</h1>
+            <button type="button" onClick={() => void toggleFavorite('series', selectedSeries.series.id)} aria-label={selectedSeries.series.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg border shrink-0 ' + (selectedSeries.series.is_favorite ? 'text-rose-500 border-rose-400/40 bg-rose-500/10' : 'text-slate-400 border-slate-200 dark:border-slate-700')}>
+              <Heart className={'w-4 h-4 ' + (selectedSeries.series.is_favorite ? 'fill-current' : '')} />
+            </button>
+          </div>
           <p className="text-sm text-slate-600 dark:text-slate-400">
             {selectedSeries.seasons.length} temporadas · {selectedSeries.episodes.length} episodios
             {selectedSeries.series.year ? ` · ${selectedSeries.series.year}` : ''}
@@ -336,14 +340,14 @@ export function CatalogPage({
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onPlayMedia(ep.media_file_id)}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0 transition-colors"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Reproducir</span>
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button type="button" onClick={() => void toggleFavorite('media', ep.media_file_id)} aria-label={ep.is_favorite ? 'Quitar episodio de favoritos' : 'Añadir episodio a favoritos'} className={'p-2 rounded-lg ' + (ep.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                        <Heart className={'w-4 h-4 ' + (ep.is_favorite ? 'fill-current' : '')} />
+                      </button>
+                      <button type="button" onClick={() => onPlayMedia(ep.media_file_id, selectedSeries.episodes.map((episode) => ({ id: episode.media_file_id, title: episode.title, thumbnail_path: episode.thumbnail_path, media_type: 'episode' })))} className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0 transition-colors">
+                        <Play className="w-3.5 h-3.5 fill-current" /> <span>Reproducir</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -461,9 +465,11 @@ export function CatalogPage({
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="font-semibold text-sm text-slate-900 dark:text-white line-clamp-1">
-                      {mv.title}
-                    </h2>
+                    <h2 className="font-semibold text-sm text-slate-900 dark:text-white line-clamp-1">{mv.title}</h2>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button type="button" onClick={() => void toggleFavorite('media', mv.media_file_id)} aria-label={mv.is_favorite ? 'Quitar película de favoritos' : 'Añadir película a favoritos'} className={'p-1 rounded ' + (mv.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                        <Heart className={'w-4 h-4 ' + (mv.is_favorite ? 'fill-current' : '')} />
+                      </button>
                     {isAdmin && (
                       <button
                         type="button"
@@ -474,6 +480,7 @@ export function CatalogPage({
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
                     )}
+                    </div>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-1">
                     {mv.year || 'Sin año'}
@@ -504,22 +511,18 @@ export function CatalogPage({
       {section === 'series' && filteredSeries.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {filteredSeries.map((sr) => (
-            <button
-              key={sr.id}
-              type="button"
-              onClick={() => openSeriesDetail(sr.id)}
-              className="text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors p-5 space-y-2"
-            >
-              <div className="w-10 h-10 rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-2">
-                <Tv2 className="w-5 h-5" />
+            <article key={sr.id} className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+              <button type="button" onClick={() => openSeriesDetail(sr.id)} className="w-full text-left p-5 space-y-2">
+                <div className="w-10 h-10 rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-2"><Tv2 className="w-5 h-5" /></div>
+                <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">{sr.title}</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{sr.season_count} temporadas · {sr.episode_count} episodios</p>
+              </button>
+              <div className="px-4 pb-3 flex justify-end">
+                <button type="button" onClick={() => void toggleFavorite('series', sr.id)} aria-label={sr.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg ' + (sr.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                  <Heart className={'w-4 h-4 ' + (sr.is_favorite ? 'fill-current' : '')} />
+                </button>
               </div>
-              <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">
-                {sr.title}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {sr.season_count} temporadas · {sr.episode_count} episodios
-              </p>
-            </button>
+            </article>
           ))}
         </div>
       )}
