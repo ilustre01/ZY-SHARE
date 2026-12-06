@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createZyShareServer } from '../src/app.ts';
+import { waitForProbeQueue } from '../src/libraries/libraryScanner.ts';
 
 test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range, M3U, and session revocation', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-test-'));
@@ -154,6 +155,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     });
     assert.equal(afterLogout.status, 401);
   } finally {
+    await waitForProbeQueue();
     await app.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
