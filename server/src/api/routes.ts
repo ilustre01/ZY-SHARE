@@ -23,7 +23,7 @@ import {
   setSetting,
 } from '../database/db.ts';
 import { deleteDevice, listActiveSessions, listDevices, setDeviceAuthorization } from '../devices/deviceService.ts';
-import { getActiveScanProgress, getMimeTypeForExt, scanLibrary } from '../libraries/libraryScanner.ts';
+import { getActiveScanProgress, getMimeTypeForExt, normalizeMediaRoot, scanLibrary, scanLibrarySource } from '../libraries/libraryScanner.ts';
 import { proxyHlsResource } from '../live-tv/hlsProxy.ts';
 import { createOrImportPlaylist, refreshPlaylist } from '../live-tv/liveTvService.ts';
 import { detectFfmpegCapabilities, generateThumbnailForMedia } from '../media/ffprobeService.ts';
@@ -100,16 +100,18 @@ export function registerApiRoutes(
   }
 
   function getAuthorizedLibraryDirs(): string[] {
-    const rows = db.prepare('SELECT folder_path FROM Libraries').all() as Array<{ folder_path: string }>;
+    const rows = db.prepare('SELECT folder_path FROM MediaSources WHERE is_active = 1').all() as Array<{ folder_path: string }>;
     return rows.map((r) => path.resolve(r.folder_path));
   }
 
   function assertMediaFileAccessible(user: AuthenticatedUser, mediaId: number) {
     const media = db
       .prepare(
-        `SELECT m.*, l.folder_path, l.name as library_name, l.category as library_category
+        `SELECT m.*, COALESCE(s.folder_path, l.folder_path) AS source_folder_path,
+                l.name as library_name, l.category as library_category, s.is_active as source_active
          FROM MediaFiles m
          JOIN Libraries l ON l.id = m.library_id
+         LEFT JOIN MediaSources s ON s.id = m.source_id
          WHERE m.id = ? AND m.is_missing = 0`
       )
       .get(mediaId) as Record<string, unknown> | undefined;
@@ -118,8 +120,11 @@ export function registerApiRoutes(
     if (!canAccessLibrary(user, Number(media.library_id))) {
       return { ok: false as const, code: 403, error: 'No tienes permiso para acceder a esta biblioteca' };
     }
+    if (media.source_active === 0) {
+      return { ok: false as const, code: 404, error: 'La fuente de este archivo fue retirada del catálogo' };
+    }
     const filePath = String(media.file_path);
-    const libFolder = String(media.folder_path);
+    const libFolder = String(media.source_folder_path);
     if (!isPathInsideDirectory(filePath, libFolder)) {
       return { ok: false as const, code: 403, error: 'Ruta fuera de la biblioteca autorizada' };
     }
@@ -318,67 +323,203 @@ export function registerApiRoutes(
   app.get('/api/libraries', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
     const rows = db.prepare('SELECT * FROM Libraries ORDER BY id ASC').all() as Array<Record<string, unknown>>;
+    const sources = db.prepare('SELECT * FROM MediaSources ORDER BY library_id ASC, id ASC').all() as Array<Record<string, unknown>>;
     return {
-      libraries: rows.filter((r) => canAccessLibrary(user, Number(r.id))),
+      libraries: rows
+        .filter((library) => canAccessLibrary(user, Number(library.id)))
+        .map((library) => ({
+          ...library,
+          sources: sources.filter((source) => Number(source.library_id) === Number(library.id)),
+        })),
       scans: getActiveScanProgress(),
     };
   });
 
   app.post('/api/libraries', { preHandler: requireAdmin }, async (req, reply) => {
     const body = (req.body || {}) as {
-      name?: string;
-      category?: string;
-      folderPath?: string;
-      autoScan?: boolean;
-      createIfMissing?: boolean;
-      isPrivate?: boolean;
+      name?: string; category?: string; folderPath?: string; autoScan?: boolean;
+      createIfMissing?: boolean; isPrivate?: boolean;
     };
-
     const name = (body.name || '').trim();
     const category = (body.category || 'Películas').trim();
     if (!name) return reply.code(400).send({ error: 'El nombre de la biblioteca es obligatorio' });
-    if (!body.folderPath?.trim()) {
-      return reply.code(400).send({ error: 'La ruta de la carpeta es obligatoria' });
-    }
+    if (!body.folderPath?.trim()) return reply.code(400).send({ error: 'La ruta de la carpeta es obligatoria' });
 
     let folderPath: string;
-    try {
-      folderPath = sanitizeFolderInput(body.folderPath);
-    } catch {
-      return reply.code(400).send({ error: 'Ruta de carpeta inválida' });
-    }
+    try { folderPath = normalizeMediaRoot(body.folderPath); }
+    catch { return reply.code(400).send({ error: 'Ruta de carpeta inválida' }); }
 
-    if (!fs.existsSync(folderPath)) {
-      if (body.createIfMissing) {
-        fs.mkdirSync(folderPath, { recursive: true });
-      } else {
-        return reply.code(400).send({ error: `La carpeta especificada no existe en el servidor: ${folderPath}` });
+    try {
+      if (!fs.existsSync(folderPath)) {
+        if (body.createIfMissing) fs.mkdirSync(folderPath, { recursive: true });
+        else return reply.code(400).send({ error: 'La carpeta especificada no existe en el servidor: ' + folderPath });
       }
-    }
+      if (!fs.statSync(folderPath).isDirectory()) return reply.code(400).send({ error: 'La ruta indicada no es un directorio' });
 
-    if (!fs.statSync(folderPath).isDirectory()) {
-      return reply.code(400).send({ error: 'La ruta indicada no es un directorio' });
-    }
+      const duplicate = db.prepare('SELECT id, library_id, is_active FROM MediaSources WHERE folder_path = ?').get(folderPath) as
+        | { id: number; library_id: number; is_active: number } | undefined;
+      const matchingLibrary = db.prepare(
+        'SELECT id FROM Libraries WHERE name = ? COLLATE NOCASE AND category = ? COLLATE NOCASE ORDER BY id ASC LIMIT 1'
+      ).get(name, category) as { id: number } | undefined;
 
-    try {
-      const res = db
-        .prepare(
-          `INSERT INTO Libraries (name, category, folder_path, auto_scan, is_private)
-           VALUES (?, ?, ?, ?, ?)`
-        )
-        .run(name, category, folderPath, body.autoScan === false ? 0 : 1, body.isPrivate ? 1 : 0);
-      const libraryId = Number(res.lastInsertRowid);
-      logActivity(db, req.zyUser!.id, 'library_created', 'libraries', `Biblioteca '${name}' (${folderPath})`, req.ip);
+      let libraryId: number;
+      let sourceId: number;
+      if (duplicate) {
+        if (!matchingLibrary || duplicate.library_id !== matchingLibrary.id) {
+          return reply.code(409).send({ error: 'Esta carpeta ya pertenece a otra biblioteca o fuente' });
+        }
+        libraryId = duplicate.library_id;
+        sourceId = duplicate.id;
+        if (duplicate.is_active === 1) {
+          return reply.code(409).send({ error: 'Esta carpeta ya está agregada a esa biblioteca' });
+        }
+        db.prepare("UPDATE MediaSources SET is_active = 1, updated_at = datetime('now') WHERE id = ?").run(sourceId);
+        db.prepare('UPDATE MediaFiles SET is_missing = 0 WHERE source_id = ?').run(sourceId);
+      } else if (matchingLibrary) {
+        libraryId = matchingLibrary.id;
+        const createdSource = db.prepare(
+          'INSERT INTO MediaSources (library_id, name, folder_path) VALUES (?, ?, ?)'
+        ).run(libraryId, path.basename(folderPath) || name, folderPath);
+        sourceId = Number(createdSource.lastInsertRowid);
+      } else {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          const createdLibrary = db.prepare(
+            'INSERT INTO Libraries (name, category, folder_path, auto_scan, is_private) VALUES (?, ?, ?, ?, ?)'
+          ).run(name, category, folderPath, body.autoScan === false ? 0 : 1, body.isPrivate ? 1 : 0);
+          libraryId = Number(createdLibrary.lastInsertRowid);
+          const createdSource = db.prepare(
+            'INSERT INTO MediaSources (library_id, name, folder_path) VALUES (?, ?, ?)'
+          ).run(libraryId, path.basename(folderPath) || name, folderPath);
+          sourceId = Number(createdSource.lastInsertRowid);
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
+        }
+      }
 
-      const scanResult = await scanLibrary(db, libraryId, (p) => wsHub.broadcast('scan_progress', p));
+      logActivity(db, req.zyUser!.id, 'library_source_added', 'libraries',
+        'Fuente "' + folderPath + '" agregada a "' + name + '"', req.ip);
+      const scanResult = await scanLibrarySource(db, libraryId, sourceId, (p) => wsHub.broadcast('scan_progress', p));
       const library = db.prepare('SELECT * FROM Libraries WHERE id = ?').get(libraryId);
-      return { library, scan: scanResult };
+      const source = db.prepare('SELECT * FROM MediaSources WHERE id = ?').get(sourceId);
+      return { library, source, scan: scanResult, reusedLibrary: Boolean(matchingLibrary) };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'No se pudo crear la biblioteca';
-      return reply.code(400).send({
-        error: msg.includes('UNIQUE') ? 'Ya existe una biblioteca registrada para esa carpeta' : msg,
-      });
+      const msg = err instanceof Error ? err.message : 'No se pudo registrar la fuente multimedia';
+      return reply.code(msg.includes('UNIQUE') ? 409 : 400).send({ error: msg });
     }
+  });
+
+  app.post('/api/libraries/:id/sources', { preHandler: requireAdmin }, async (req, reply) => {
+    const libraryId = Number((req.params as { id: string }).id);
+    const library = db.prepare('SELECT id, name FROM Libraries WHERE id = ?').get(libraryId) as
+      | { id: number; name: string } | undefined;
+    if (!library) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
+    const body = (req.body || {}) as { folderPath?: string; createIfMissing?: boolean };
+    if (!body.folderPath?.trim()) return reply.code(400).send({ error: 'La ruta de la fuente es obligatoria' });
+
+    let folderPath: string;
+    try { folderPath = normalizeMediaRoot(body.folderPath); }
+    catch { return reply.code(400).send({ error: 'Ruta de carpeta inválida' }); }
+    try {
+      if (!fs.existsSync(folderPath)) {
+        if (body.createIfMissing) fs.mkdirSync(folderPath, { recursive: true });
+        else return reply.code(400).send({ error: 'La carpeta no existe o no está disponible: ' + folderPath });
+      }
+      if (!fs.statSync(folderPath).isDirectory()) return reply.code(400).send({ error: 'La ruta indicada no es un directorio' });
+
+      const duplicate = db.prepare('SELECT id, library_id, is_active FROM MediaSources WHERE folder_path = ?').get(folderPath) as
+        | { id: number; library_id: number; is_active: number } | undefined;
+      let sourceId: number;
+      if (duplicate) {
+        if (duplicate.library_id !== libraryId) return reply.code(409).send({ error: 'Esta carpeta ya está asignada a otra biblioteca' });
+        if (duplicate.is_active === 1) return reply.code(409).send({ error: 'Esta carpeta ya está agregada a esta biblioteca' });
+        sourceId = duplicate.id;
+        db.prepare("UPDATE MediaSources SET is_active = 1, updated_at = datetime('now') WHERE id = ?").run(sourceId);
+        db.prepare('UPDATE MediaFiles SET is_missing = 0 WHERE source_id = ?').run(sourceId);
+      } else {
+        const result = db.prepare('INSERT INTO MediaSources (library_id, name, folder_path) VALUES (?, ?, ?)')
+          .run(libraryId, path.basename(folderPath) || library.name, folderPath);
+        sourceId = Number(result.lastInsertRowid);
+      }
+      const scan = await scanLibrarySource(db, libraryId, sourceId, (p) => wsHub.broadcast('scan_progress', p));
+      logActivity(db, req.zyUser!.id, 'library_source_added', 'libraries',
+        'Fuente "' + folderPath + '" agregada a "' + library.name + '"', req.ip);
+      return { source: db.prepare('SELECT * FROM MediaSources WHERE id = ?').get(sourceId), scan };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo agregar la fuente';
+      return reply.code(message.includes('UNIQUE') ? 409 : 400).send({ error: message });
+    }
+  });
+
+  app.post('/api/libraries/:id/sources/:sourceId/scan', { preHandler: requireAdmin }, async (req, reply) => {
+    const libraryId = Number((req.params as { id: string }).id);
+    const sourceId = Number((req.params as { sourceId: string }).sourceId);
+    try {
+      const scan = await scanLibrarySource(db, libraryId, sourceId, (p) => wsHub.broadcast('scan_progress', p));
+      return { scan };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Error al escanear la fuente' });
+    }
+  });
+
+  app.patch('/api/libraries/:id/sources/:sourceId', { preHandler: requireAdmin }, async (req, reply) => {
+    const libraryId = Number((req.params as { id: string }).id);
+    const sourceId = Number((req.params as { sourceId: string }).sourceId);
+    const source = db.prepare('SELECT * FROM MediaSources WHERE id = ? AND library_id = ? AND is_active = 1').get(sourceId, libraryId) as
+      | { id: number; library_id: number; name: string; folder_path: string } | undefined;
+    if (!source) return reply.code(404).send({ error: 'Fuente multimedia no encontrada' });
+    const body = (req.body || {}) as { folderPath?: string };
+    if (!body.folderPath?.trim()) return reply.code(400).send({ error: 'La nueva ruta es obligatoria' });
+    let nextPath: string;
+    try { nextPath = normalizeMediaRoot(body.folderPath); }
+    catch { return reply.code(400).send({ error: 'La nueva ruta no es válida' }); }
+    if (!fs.existsSync(nextPath) || !fs.statSync(nextPath).isDirectory()) {
+      return reply.code(400).send({ error: 'La nueva carpeta no existe o no está disponible' });
+    }
+    const collision = db.prepare('SELECT id FROM MediaSources WHERE folder_path = ? AND id <> ?').get(nextPath, sourceId);
+    if (collision) return reply.code(409).send({ error: 'Esa ruta ya está registrada como otra fuente' });
+    const previousPath = source.folder_path;
+    db.prepare("UPDATE MediaSources SET name = ?, folder_path = ?, is_available = 1, last_error = '', updated_at = datetime('now') WHERE id = ?")
+      .run(path.basename(nextPath) || source.name, nextPath, sourceId);
+    db.prepare('UPDATE Libraries SET folder_path = ? WHERE id = ? AND folder_path = ?')
+      .run(nextPath, libraryId, previousPath);
+    const scan = await scanLibrarySource(db, libraryId, sourceId, (p) => wsHub.broadcast('scan_progress', p));
+    logActivity(db, req.zyUser!.id, 'library_source_updated', 'libraries',
+      'Ruta de fuente #' + sourceId + ' actualizada', req.ip);
+    return { source: db.prepare('SELECT * FROM MediaSources WHERE id = ?').get(sourceId), scan };
+  });
+
+  app.delete('/api/libraries/:id/sources/:sourceId', { preHandler: requireAdmin }, async (req, reply) => {
+    const libraryId = Number((req.params as { id: string }).id);
+    const sourceId = Number((req.params as { sourceId: string }).sourceId);
+    const source = db.prepare('SELECT id, name, folder_path FROM MediaSources WHERE id = ? AND library_id = ? AND is_active = 1')
+      .get(sourceId, libraryId) as { id: number; name: string; folder_path: string } | undefined;
+    if (!source) return reply.code(404).send({ error: 'Fuente multimedia no encontrada' });
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare("UPDATE MediaSources SET is_active = 0, is_available = 0, last_error = 'Fuente retirada por el administrador', updated_at = datetime('now') WHERE id = ?")
+        .run(sourceId);
+      // Soft removal: preserve MediaFiles IDs, artwork, metadata, favourites and
+      // playback history. Only hide the files belonging to this source.
+      db.prepare("UPDATE MediaFiles SET is_missing = 1, updated_at = datetime('now') WHERE source_id = ?").run(sourceId);
+      const fallback = db.prepare('SELECT folder_path FROM MediaSources WHERE library_id = ? AND is_active = 1 ORDER BY id ASC LIMIT 1')
+        .get(libraryId) as { folder_path: string } | undefined;
+      if (fallback) {
+        db.prepare('UPDATE Libraries SET folder_path = ? WHERE id = ?').run(fallback.folder_path, libraryId);
+      }
+      db.prepare(
+        'UPDATE Libraries SET item_count = (SELECT COUNT(*) FROM MediaFiles m JOIN MediaSources s ON s.id = m.source_id WHERE m.library_id = ? AND s.is_active = 1 AND m.is_missing = 0) WHERE id = ?'
+      ).run(libraryId, libraryId);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    logActivity(db, req.zyUser!.id, 'library_source_removed', 'libraries',
+      'Fuente "' + source.name + '" retirada de la biblioteca #' + libraryId, req.ip);
+    return { ok: true, retainedMediaRecords: true };
   });
 
   app.patch('/api/libraries/:id', { preHandler: requireAdmin }, async (req, reply) => {
