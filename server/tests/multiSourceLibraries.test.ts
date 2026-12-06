@@ -164,13 +164,13 @@ test('multi-source libraries merge folders, reconcile one source only, preserve 
     fs.renameSync(moviesB, offlinePath);
     const offlineScan = await requestJson<{ scan: { status: string; error?: string } }>(
       baseUrl + '/api/libraries/' + first.library.id + '/sources/' + second.source.id + '/scan',
-      { method: 'POST', headers: adminHeaders }
+      { method: 'POST', headers: authHeaders(setup.token) }
     );
     assert.equal(offlineScan.scan.status, 'error');
     fs.renameSync(offlinePath, moviesB);
     const restoredScan = await requestJson<{ scan: { status: string } }>(
       baseUrl + '/api/libraries/' + first.library.id + '/sources/' + second.source.id + '/scan',
-      { method: 'POST', headers: adminHeaders }
+      { method: 'POST', headers: authHeaders(setup.token) }
     );
     assert.equal(restoredScan.scan.status, 'completed');
 
