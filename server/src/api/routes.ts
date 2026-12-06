@@ -1047,7 +1047,7 @@ export function registerApiRoutes(
     if (episode) {
       const siblingEpisodes = db
         .prepare(
-          `SELECT ep.id, ep.media_file_id, ep.season_number, ep.episode_number, ep.title
+          `SELECT ep.id, ep.media_file_id, ep.season_number, ep.episode_number, ep.title, m.thumbnail_path
            FROM Episodes ep
            JOIN MediaFiles m ON m.id = ep.media_file_id
            WHERE ep.series_id = ? AND m.is_missing = 0
