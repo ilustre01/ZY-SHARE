@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Home,
   Film,
@@ -29,6 +29,7 @@ import {
   MonitorPlay,
   ChevronLeft,
   Megaphone,
+  Heart,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { ZyShareLogo } from './components/ZyShareLogo';
@@ -36,10 +37,11 @@ import { LiveTvPage } from './live-tv/LiveTvPage';
 import { AdminConsolePage } from './admin/AdminConsolePages';
 import { CatalogPage } from './pages/CatalogPages';
 import { HomePage } from './pages/HomePage';
+import { FavoritesPage } from './pages/FavoritesPage';
 import { SmartTvMode } from './pages/SmartTvMode';
 import { MediaPlayerModal } from './player/MediaPlayerModal';
 import { apiFetch, clearSessionCredentials, getAuthToken } from './services/api';
-import type { AppSection, ZyUser } from './types/zy';
+import type { AppSection, PlaybackQueueItem, ZyUser } from './types/zy';
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<{
@@ -56,10 +58,63 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [playingMediaId, setPlayingMediaId] = useState<number | null>(null);
+  const [playbackQueue, setPlaybackQueue] = useState<PlaybackQueueItem[]>([]);
+  const playerHistoryEntryRef = useRef(false);
+  const playerScrollYRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  function openMediaPlayer(mediaId: number, queue: PlaybackQueueItem[] = []) {
+    if (playingMediaId === null) {
+      playerScrollYRef.current = window.scrollY;
+      const currentState = window.history.state && typeof window.history.state === 'object'
+        ? window.history.state as Record<string, unknown>
+        : {};
+      window.history.pushState({ ...currentState, zySharePlayer: true }, '', window.location.href);
+      playerHistoryEntryRef.current = true;
+    }
+    setPlaybackQueue(queue);
+    setPlayingMediaId(mediaId);
+  }
+
+  function closeMediaPlayer() {
+    if (playerHistoryEntryRef.current) {
+      window.history.back();
+      return;
+    }
+    setPlayingMediaId(null);
+    setPlaybackQueue([]);
+  }
+
+  useEffect(() => {
+    function handleBrowserBack() {
+      if (!playerHistoryEntryRef.current) return;
+      playerHistoryEntryRef.current = false;
+      setPlayingMediaId(null);
+      setPlaybackQueue([]);
+      const scrollY = playerScrollYRef.current;
+      window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
+    }
+    window.addEventListener('popstate', handleBrowserBack);
+    return () => window.removeEventListener('popstate', handleBrowserBack);
+  }, []);
+
+  async function updateAutoPlayNext(enabled: boolean) {
+    setUser((current) => current ? {
+      ...current,
+      preferences: { ...current.preferences, autoPlayNext: enabled },
+    } : current);
+    try {
+      await apiFetch('/api/auth/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ preferences: { autoPlayNext: enabled } }),
+      });
+    } catch {
+      // Keep the selected value for the current session if persistence fails.
+    }
+  }
 
   useEffect(() => {
     apiFetch<{ initialized: boolean; envPasscodeActive: boolean }>('/api/auth/status')
@@ -102,7 +157,12 @@ export default function App() {
     clearSessionCredentials();
     setUser(null);
     setSmartTvMode(false);
+    if (playerHistoryEntryRef.current) {
+      playerHistoryEntryRef.current = false;
+      window.history.replaceState({}, '', window.location.href);
+    }
     setPlayingMediaId(null);
+    setPlaybackQueue([]);
     setSection('home');
     const st = await apiFetch<{ initialized: boolean; envPasscodeActive: boolean }>('/api/auth/status');
     setAuthStatus({ loading: false, ...st });
@@ -143,7 +203,7 @@ export default function App() {
       <>
         <SmartTvMode
           onExit={() => setSmartTvMode(false)}
-          onPlayMedia={(id) => setPlayingMediaId(id)}
+          onPlayMedia={(id, queue) => openMediaPlayer(id, queue)}
           onOpenLiveTv={() => {
             setSmartTvMode(false);
             setSection('livetv');
@@ -153,8 +213,11 @@ export default function App() {
           <MediaPlayerModal
             mediaId={playingMediaId}
             isAdmin={Boolean(user.permissions.admin || user.roleName === 'Administrador')}
-            onClose={() => setPlayingMediaId(null)}
+            onClose={closeMediaPlayer}
             onSwitchMedia={(nextId) => setPlayingMediaId(nextId)}
+            queue={playbackQueue}
+            autoPlayNext={user.preferences.autoPlayNext !== false}
+            onAutoPlayNextChange={updateAutoPlayNext}
           />
         )}
       </>
@@ -169,6 +232,7 @@ export default function App() {
     { id: 'series', label: 'Series', icon: Tv2 },
     { id: 'music', label: 'Música', icon: Music },
     { id: 'videos', label: 'Vídeos', icon: Video },
+    { id: 'favorites', label: 'Mis favoritos', icon: Heart },
     { id: 'livetv', label: 'ZY LIVE TV', icon: Tv },
     ...(isAdmin ? [{ id: 'playlists' as AppSection, label: 'Listas M3U/M3U8', icon: ListVideo }] : []),
   ];
@@ -376,7 +440,7 @@ export default function App() {
           {section === 'home' && (
             <HomePage
               isAdmin={isAdmin}
-              onPlayMedia={(id) => setPlayingMediaId(id)}
+              onPlayMedia={(id, queue) => openMediaPlayer(id, queue)}
               onNavigate={navigateTo}
             />
           )}
@@ -389,10 +453,12 @@ export default function App() {
               section={section}
               isAdmin={isAdmin}
               searchQuery={globalSearch}
-              onPlayMedia={(id) => setPlayingMediaId(id)}
+              onPlayMedia={(id, queue) => openMediaPlayer(id, queue)}
               onNavigate={navigateTo}
             />
           )}
+
+          {section === 'favorites' && <FavoritesPage onPlayMedia={(id, queue) => openMediaPlayer(id, queue)} />}
 
           {(section === 'livetv' || (section === 'playlists' && isAdmin) || (section === 'channels' && isAdmin)) && (
             <LiveTvPage
@@ -430,8 +496,11 @@ export default function App() {
         <MediaPlayerModal
           mediaId={playingMediaId}
           isAdmin={isAdmin}
-          onClose={() => setPlayingMediaId(null)}
+          onClose={closeMediaPlayer}
           onSwitchMedia={(nextId) => setPlayingMediaId(nextId)}
+          queue={playbackQueue}
+          autoPlayNext={user.preferences.autoPlayNext !== false}
+          onAutoPlayNextChange={updateAutoPlayNext}
         />
       )}
     </div>
