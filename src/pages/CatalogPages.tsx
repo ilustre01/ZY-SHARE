@@ -11,16 +11,17 @@ import {
   Search,
   FolderPlus,
   Folder,
+  Heart,
 } from 'lucide-react';
 import { apiFetch, buildMediaStreamUrl, buildThumbnailUrl } from '../services/api';
-import type { AppSection, MediaItem, MovieRecord, SeriesRecord } from '../types/zy';
+import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecord } from '../types/zy';
 import { formatBytes, formatDuration, parseGenres } from '../utils/formatters';
 
 interface CatalogPageProps {
   section: 'movies' | 'series' | 'music' | 'photos' | 'videos';
   isAdmin: boolean;
   searchQuery: string;
-  onPlayMedia: (mediaId: number) => void;
+  onPlayMedia: (mediaId: number, queue?: PlaybackQueueItem[]) => void;
   onNavigate: (sec: AppSection) => void;
 }
 
@@ -59,8 +60,8 @@ function buildMusicGroups(items: MediaItem[], mode: 'album' | 'folder'): MusicGr
     const artist = tags.album_artist || tags.albumartist || tags.artist || 'Artista desconocido';
     const useAlbumTags = mode === 'album' && Boolean(tags.album);
     const key = useAlbumTags
-      ? `album:${artist.toLocaleLowerCase()}:${album.toLocaleLowerCase()}`
-      : `folder:${folder.toLocaleLowerCase()}`;
+      ? `album:${artist.toLowerCase()}:${album.toLowerCase()}`
+      : `folder:${folder.toLowerCase()}`;
     const title = useAlbumTags ? album : (mode === 'folder' ? folder : album);
     const subtitle = useAlbumTags ? artist : (tags.album ? `${artist} · ${album}` : 'Agrupado por carpeta');
     const existing = groups.get(key);
@@ -120,8 +121,68 @@ export function CatalogPage({
   const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks'>('albums');
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [favoriteAlbumKeys, setFavoriteAlbumKeys] = useState<string[]>([]);
 
   const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
+
+  async function loadFavoriteAlbumKeys() {
+    try {
+      const response = await apiFetch<{ albums: Array<{ album_key: string }> }>('/api/user/favorites');
+      setFavoriteAlbumKeys(response.albums.map((album) => album.album_key));
+    } catch {
+      setFavoriteAlbumKeys([]);
+    }
+  }
+
+  async function toggleFavorite(targetType: 'media' | 'series', targetId: number) {
+    const result = await apiFetch<{ active: boolean }>('/api/user/favorites', {
+      method: 'POST',
+      body: JSON.stringify({ targetType, targetId }),
+    });
+    if (targetType === 'media') {
+      setMovies((previous) => previous.map((movie) =>
+        movie.media_file_id === targetId ? { ...movie, is_favorite: result.active ? 1 : 0 } : movie
+      ));
+      setMediaItems((previous) => previous.map((item) =>
+        item.id === targetId ? { ...item, is_favorite: result.active ? 1 : 0 } : item
+      ));
+      setSelectedSeries((previous) => previous ? {
+        ...previous,
+        episodes: previous.episodes.map((episode) =>
+          episode.media_file_id === targetId ? { ...episode, is_favorite: result.active ? 1 : 0 } : episode
+        ),
+      } : previous);
+    } else {
+      setSeriesList((previous) => previous.map((series) =>
+        series.id === targetId ? { ...series, is_favorite: result.active ? 1 : 0 } : series
+      ));
+      setSelectedSeries((previous) => previous ? {
+        ...previous,
+        series: { ...previous.series, is_favorite: result.active ? 1 : 0 },
+      } : previous);
+    }
+    window.dispatchEvent(new Event('zy:favorites-changed'));
+  }
+
+  async function toggleAlbumFavorite(group: MusicGroup) {
+    const result = await apiFetch<{ active: boolean }>('/api/user/favorite-albums', {
+      method: 'POST',
+      body: JSON.stringify({ albumKey: group.key, title: group.title, artist: group.subtitle }),
+    });
+    setFavoriteAlbumKeys((previous) => result.active
+      ? [...previous.filter((key) => key !== group.key), group.key]
+      : previous.filter((key) => key !== group.key));
+    window.dispatchEvent(new Event('zy:favorites-changed'));
+  }
+
+  function buildMediaQueue(items: MediaItem[]): PlaybackQueueItem[] {
+    return items.map((item) => ({
+      id: item.id,
+      title: item.movie_title || item.episode_title || item.file_name.replace(/\.[^.]+$/, ''),
+      thumbnail_path: item.thumbnail_path,
+      media_type: item.media_type,
+    }));
+  }
 
   async function loadSectionData() {
     setLoading(true);
@@ -145,6 +206,13 @@ export function CatalogPage({
 
   useEffect(() => {
     void loadSectionData();
+    if (section === 'music') void loadFavoriteAlbumKeys();
+    const refreshFavorites = () => {
+      void loadSectionData();
+      if (section === 'music') void loadFavoriteAlbumKeys();
+    };
+    window.addEventListener('zy:favorites-changed', refreshFavorites);
+    return () => window.removeEventListener('zy:favorites-changed', refreshFavorites);
   }, [section]);
 
   async function openSeriesDetail(seriesId: number) {
