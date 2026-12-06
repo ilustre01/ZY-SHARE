@@ -1093,6 +1093,7 @@ export function registerApiRoutes(
     const user = req.zyUser!;
     const favoriteRows = db.prepare(
       `SELECT f.target_type, f.target_id, f.created_at,
+              COALESCE(m.id, movieFile.id) as id,
               COALESCE(m.id, movieFile.id) as media_file_id,
               COALESCE(m.library_id, movieFile.library_id) as library_id,
               COALESCE(m.file_name, movieFile.file_name) as file_name,
