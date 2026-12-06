@@ -555,7 +555,7 @@ export function CatalogPage({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onPlayMedia(mv.media_file_id)}
+                  onClick={() => onPlayMedia(mv.media_file_id, filteredMovies.map((movie) => ({ id: movie.media_file_id, title: movie.title, thumbnail_path: movie.thumbnail_path, media_type: 'movie' })))}
                   className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
                 >
                   Reproducir
@@ -601,8 +601,9 @@ export function CatalogPage({
                   type="button"
                   aria-pressed={musicView === view.id}
                   onClick={() => {
+                    if (selectedMusicGroup) closeMusicGroup();
+                    else setSelectedMusicGroup(null);
                     setMusicView(view.id);
-                    setSelectedMusicGroup(null);
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
                     musicView === view.id
