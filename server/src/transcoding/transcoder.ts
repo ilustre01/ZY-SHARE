@@ -77,6 +77,7 @@ export async function streamTranscodedMedia(
     quality: string;
     startSec?: number;
     mode?: 'direct_stream' | 'transcode';
+    mediaType?: string;
   }
 ): Promise<FastifyReply> {
   const caps = await detectFfmpegCapabilities();
@@ -100,6 +101,9 @@ export async function streamTranscodedMedia(
     videoEncoder = 'copy';
     hwLabel = 'Direct Stream (remux)';
   } else if (hwSetting !== 'none') {
+    // Only use a hardware encoder after ffprobeService has successfully
+    // initialized it on this machine. A build containing NVENC is not proof
+    // that an NVIDIA driver/GPU is available.
     if ((hwSetting === 'nvenc' || hwSetting === 'auto') && caps.hwEncoders.includes('h264_nvenc')) {
       videoEncoder = 'h264_nvenc';
       hwLabel = 'NVIDIA NVENC';
@@ -121,26 +125,44 @@ export async function streamTranscodedMedia(
   }
   args.push('-i', options.filePath);
 
-  if (videoEncoder === 'copy') {
-    args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', profile.audioBitrate);
-  } else {
-    args.push(
-      '-c:v',
-      videoEncoder,
-      '-vf',
-      `scale=-2:'min(${profile.maxHeight},ih)'`,
-      '-b:v',
-      profile.videoBitrate,
-      '-preset',
-      'veryfast',
-      '-c:a',
-      'aac',
-      '-b:a',
-      profile.audioBitrate
-    );
-  }
+  const isMusic = options.mediaType === 'music';
+  let outputMimeType = 'video/mp4';
 
-  args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
+  if (isMusic) {
+    // Normalize unsupported/lossless music formats to MP3 for broad browser
+    // support. Keep the original file untouched on disk.
+    args.push('-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', profile.audioBitrate, '-f', 'mp3', 'pipe:1');
+    outputMimeType = 'audio/mpeg';
+  } else {
+    if (videoEncoder === 'copy') {
+      args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', profile.audioBitrate);
+    } else {
+      args.push('-c:v', videoEncoder);
+      if (videoEncoder === 'h264_nvenc') args.push('-preset', 'p4');
+      else if (videoEncoder === 'h264_amf') args.push('-quality', 'balanced');
+      else if (videoEncoder !== 'h264_vaapi') args.push('-preset', 'veryfast');
+
+      args.push(
+        '-vf',
+        `scale=-2:'min(${profile.maxHeight},ih)'`,
+        '-pix_fmt',
+        videoEncoder === 'h264_vaapi' ? 'nv12' : 'yuv420p',
+        '-profile:v',
+        'high',
+        '-tag:v',
+        'avc1',
+        '-b:v',
+        profile.videoBitrate,
+        '-c:a',
+        'aac',
+        '-b:a',
+        profile.audioBitrate
+      );
+    }
+
+    // A fragmented MP4 stream can be read while FFmpeg is still encoding.
+    args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
+  }
 
   const proc = spawn(getFfmpegPath(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
   const jobId = crypto.randomUUID();
@@ -166,10 +188,26 @@ export async function streamTranscodedMedia(
     }
   };
 
-  proc.on('exit', () => activeJobs.delete(jobId));
+  let stderrTail = '';
+  proc.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-6000);
+  });
+  proc.on('error', (error) => {
+    activeJobs.delete(jobId);
+    console.error('[ZY SHARE] No se pudo iniciar FFmpeg:', error.message);
+    if (!reply.raw.headersSent && !reply.sent) {
+      reply.code(503).send({ error: 'No se pudo iniciar FFmpeg. Comprueba que ffmpeg.exe y sus DLL estén instalados.' });
+    }
+  });
+  proc.on('close', (code) => {
+    activeJobs.delete(jobId);
+    if (code !== 0 && code !== null && stderrTail.trim()) {
+      console.error(`[ZY SHARE] FFmpeg terminó con código ${code} para el archivo ${options.mediaId}: ${stderrTail.trim()}`);
+    }
+  });
   reply.raw.on('close', cleanup);
 
-  reply.header('Content-Type', 'video/mp4');
+  reply.header('Content-Type', outputMimeType);
   reply.header('Cache-Control', 'no-store');
   return reply.send(proc.stdout);
 }
