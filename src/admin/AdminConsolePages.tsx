@@ -308,6 +308,19 @@ export function AdminConsolePage({
     }
   }
 
+  async function handleReactivateLibrarySource(libraryId: number, source: LibrarySourceRecord) {
+    try {
+      await apiFetch('/api/libraries/' + libraryId + '/sources', {
+        method: 'POST',
+        body: JSON.stringify({ folderPath: source.folder_path }),
+      });
+      setFeedback('Fuente "' + source.name + '" reactivada y reconciliada con sus registros anteriores.');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo reactivar la fuente');
+    }
+  }
+
   async function handleRemoveLibrarySource(libraryId: number, source: LibrarySourceRecord) {
     const confirmed = window.confirm(
       '¿Retirar la fuente "' + source.name + '"? Los archivos del catálogo se ocultarán, pero sus registros, favoritos e historial se conservarán. No se borrarán archivos del disco.'
@@ -757,146 +770,200 @@ export function AdminConsolePage({
             </div>
           )}
 
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] overflow-hidden">
+          <div className="space-y-4">
             {libraries.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 text-center text-sm text-slate-500">
                 No hay bibliotecas configuradas todavía.
               </div>
-            ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                {libraries.map((lib) => (
-                  <div key={lib.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-slate-900 dark:text-white">{lib.name}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                        {lib.category} · {lib.item_count} elementos · {lib.folder_path}
-                      </p>
-                      {lib.last_scan_at && (
-                        <p className="text-xs text-slate-400 mt-0.5">Último escaneo: {lib.last_scan_at}</p>
+            ) : libraries.map((lib) => (
+              <section key={lib.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] overflow-hidden">
+                <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-slate-900 dark:text-white">{lib.name}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {lib.category} · {lib.item_count} elementos · {(lib.sources || []).filter((source) => Number(source.is_active) === 1).length} fuentes activas
+                    </p>
+                  </div>
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSourceAddLibraryId(sourceAddLibraryId === lib.id ? null : lib.id);
+                          setSourceAddPath('');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" /> Añadir carpeta origen
+                      </button>
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                        <input type="checkbox" checked={Number(lib.show_recent ?? 1) === 1}
+                          onChange={(e) => void handleToggleLibraryRecent(lib, e.target.checked)}
+                          className="rounded accent-blue-600" />
+                        Mostrar en Novedades
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                        <input type="checkbox" checked={Number(lib.is_private ?? 0) === 1}
+                          onChange={(e) => void handleToggleLibraryPrivacy(lib, e.target.checked)}
+                          className="rounded accent-blue-600" />
+                        Privada
+                      </label>
+                      {Number(lib.is_private ?? 0) === 1 && (
+                        <button type="button" onClick={() => {
+                          setSelectedAccessUserIds(users.filter((account) => account.allowedLibraryIds.includes(lib.id)).map((account) => account.id));
+                          setAccessLibraryId(accessLibraryId === lib.id ? null : lib.id);
+                        }} className="px-3 py-1.5 rounded-lg border border-violet-300 dark:border-violet-800 text-xs font-medium text-violet-700 dark:text-violet-300">
+                          Autorizar usuarios
+                        </button>
+                      )}
+                      <button type="button" onClick={async () => {
+                        const result = await apiFetch<{ scan: { addedFiles: number; scannedFiles: number; status?: string; error?: string } }>(
+                          '/api/libraries/' + lib.id + '/scan', { method: 'POST' }
+                        );
+                        setFeedback('Escaneo de biblioteca: ' + result.scan.scannedFiles + ' revisados y ' + result.scan.addedFiles + ' nuevos. ' + (result.scan.error || ''));
+                        await loadSection();
+                      }} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-xs font-medium">
+                        <RefreshCw className="w-3.5 h-3.5" /> Escanear todas
+                      </button>
+                      <button type="button" onClick={async () => {
+                        const confirmed = window.confirm('¿Eliminar la biblioteca completa? Esto también retirará todas sus fuentes y eliminará sus registros multimedia.');
+                        if (!confirmed) return;
+                        await apiFetch('/api/libraries/' + lib.id, { method: 'DELETE' });
+                        await loadSection();
+                      }} aria-label={'Eliminar biblioteca ' + lib.name}
+                        className="p-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {isAdmin && sourceAddLibraryId === lib.id && (
+                  <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/10 space-y-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">Añadir otra carpeta a «{lib.name}»</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">La nueva ruta se combinará con las fuentes actuales. No reemplazará ninguna carpeta ya registrada.</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input value={sourceAddPath} onChange={(e) => setSourceAddPath(e.target.value)}
+                        placeholder="D:\Videos\Peliculas o E:\Coleccion\Cine"
+                        className="flex-1 min-w-[240px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm font-mono" />
+                      <button type="button" onClick={() => void handleAddLibrarySource(lib.id)}
+                        className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Agregar y escanear</button>
+                      <button type="button" onClick={() => { setSourceAddLibraryId(null); setSourceAddPath(''); }}
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Cancelar</button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {(lib.sources || []).map((source) => (
+                    <div key={source.id} className="p-4 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium text-sm text-slate-900 dark:text-white">{source.name}</p>
+                            {Number(source.is_active) !== 1 ? (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">Retirada</span>
+                            ) : Number(source.is_available) === 1 ? (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600">Disponible</span>
+                            ) : (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600">No disponible</span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all mt-1">{source.folder_path}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            {lib.category} · {source.item_count} archivos · Último escaneo: {source.last_scan_at || 'Todavía no escaneada'}
+                          </p>
+                          {source.last_error && Number(source.is_active) === 1 && (
+                            <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">{source.last_error}</p>
+                          )}
+                        </div>
+                        {isAdmin && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {Number(source.is_active) === 1 ? (
+                              <>
+                                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer">
+                                  <Upload className="w-3.5 h-3.5" /> Subir archivos
+                                  <input type="file" multiple className="hidden" onChange={(e) => {
+                                    const files = Array.from(e.currentTarget.files || []);
+                                    if (files.length) void handleUploadFilesToLibrary(lib.id, files, source.id);
+                                    e.currentTarget.value = '';
+                                  }} />
+                                </label>
+                                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer">
+                                  <FolderOpen className="w-3.5 h-3.5" /> Subir carpeta
+                                  <input type="file" multiple className="hidden" ref={(element) => {
+                                    element?.setAttribute('webkitdirectory', '');
+                                    element?.setAttribute('directory', '');
+                                  }} onChange={(e) => {
+                                    const files = Array.from(e.currentTarget.files || []);
+                                    if (files.length) void handleUploadFilesToLibrary(lib.id, files, source.id);
+                                    e.currentTarget.value = '';
+                                  }} />
+                                </label>
+                                <button type="button" onClick={() => void handleScanLibrarySource(lib.id, source.id)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-xs font-medium">
+                                  <RefreshCw className="w-3.5 h-3.5" /> Escanear
+                                </button>
+                                <button type="button" onClick={() => {
+                                  setEditingSourceId(editingSourceId === source.id ? null : source.id);
+                                  setEditingSourcePath(source.folder_path);
+                                }} className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Editar ruta</button>
+                                <button type="button" onClick={() => void handleRemoveLibrarySource(lib.id, source)}
+                                  className="p-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-500" aria-label={'Retirar fuente ' + source.name}>
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <button type="button" onClick={() => void handleReactivateLibrarySource(lib.id, source)}
+                                className="px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 text-blue-600 dark:text-blue-400 text-xs font-medium">
+                                Reactivar fuente
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {isAdmin && editingSourceId === source.id && (
+                        <div className="flex flex-wrap gap-2">
+                          <input value={editingSourcePath} onChange={(e) => setEditingSourcePath(e.target.value)}
+                            className="flex-1 min-w-[240px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm font-mono" />
+                          <button type="button" onClick={() => void handleEditLibrarySource(lib.id, source.id)}
+                            className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Guardar ruta</button>
+                          <button type="button" onClick={() => { setEditingSourceId(null); setEditingSourcePath(''); }}
+                            className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Cancelar</button>
+                        </div>
                       )}
                     </div>
-                    {isAdmin && (
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>Subir archivos</span>
-                          <input
-                            type="file"
-                            multiple
-                            className="hidden"
-                            onChange={(e) => {
-                              const files = Array.from(e.currentTarget.files || []);
-                              if (files.length) void handleUploadFilesToLibrary(lib.id, files);
-                              e.currentTarget.value = '';
-                            }}
-                          />
+                  ))}
+                  {(lib.sources || []).length === 0 && (
+                    <p className="p-4 text-xs text-slate-500">Esta biblioteca todavía no tiene fuentes registradas.</p>
+                  )}
+                </div>
+
+                {isAdmin && Number(lib.is_private ?? 0) === 1 && accessLibraryId === lib.id && (
+                  <div className="p-4 border-t border-violet-200 dark:border-violet-900/60 bg-violet-50/70 dark:bg-violet-950/20 space-y-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">Acceso a «{lib.name}»</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">Marca únicamente las cuentas que pueden ver esta biblioteca privada.</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {users.filter((account) => account.roleName !== 'Administrador').map((account) => (
+                        <label key={account.id} className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-violet-200 dark:border-violet-900/60 bg-white dark:bg-[#0B1120] text-xs cursor-pointer">
+                          <input type="checkbox" checked={selectedAccessUserIds.includes(account.id)}
+                            onChange={() => setSelectedAccessUserIds((previous) => previous.includes(account.id) ? previous.filter((id) => id !== account.id) : [...previous, account.id])} />
+                          <span>{account.displayName} (@{account.username})</span>
                         </label>
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
-                          <FolderOpen className="w-3.5 h-3.5" />
-                          <span>Subir carpeta completa</span>
-                          <input
-                            type="file"
-                            multiple
-                            className="hidden"
-                            ref={(element) => {
-                              element?.setAttribute('webkitdirectory', '');
-                              element?.setAttribute('directory', '');
-                            }}
-                            onChange={(e) => {
-                              const files = Array.from(e.currentTarget.files || []);
-                              if (files.length) void handleUploadFilesToLibrary(lib.id, files);
-                              e.currentTarget.value = '';
-                            }}
-                          />
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Number(lib.show_recent ?? 1) === 1}
-                            onChange={(e) => void handleToggleLibraryRecent(lib, e.target.checked)}
-                            className="rounded accent-blue-600"
-                          />
-                          <span>Mostrar en Novedades</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Number(lib.is_private ?? 0) === 1}
-                            onChange={(e) => void handleToggleLibraryPrivacy(lib, e.target.checked)}
-                            className="rounded accent-blue-600"
-                          />
-                          <span>Privada</span>
-                        </label>
-                        {Number(lib.is_private ?? 0) === 1 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedAccessUserIds(users.filter((account) => account.allowedLibraryIds.includes(lib.id)).map((account) => account.id));
-                              setAccessLibraryId(accessLibraryId === lib.id ? null : lib.id);
-                            }}
-                            className="px-3 py-1.5 rounded-lg border border-violet-300 dark:border-violet-800 text-xs font-medium text-violet-700 dark:text-violet-300"
-                          >
-                            Autorizar usuarios
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await apiFetch<{ scan: { addedFiles: number; scannedFiles: number } }>(
-                              `/api/libraries/${lib.id}/scan`,
-                              { method: 'POST' }
-                            );
-                            setFeedback(
-                              `Escaneo completado: ${res.scan.scannedFiles} archivos revisados, ${res.scan.addedFiles} nuevos.`
-                            );
-                            await loadSection();
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-xs font-medium hover:bg-blue-600/25"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Escanear</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/libraries/${lib.id}`, { method: 'DELETE' });
-                            await loadSection();
-                          }}
-                          aria-label={`Eliminar biblioteca ${lib.name}`}
-                          className="p-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                    {isAdmin && Number(lib.is_private ?? 0) === 1 && accessLibraryId === lib.id && (
-                      <div className="w-full mt-3 p-4 rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/70 dark:bg-violet-950/20 space-y-3">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900 dark:text-white">Acceso a «{lib.name}»</p>
-                          <p className="text-xs text-slate-600 dark:text-slate-400">Marca únicamente las cuentas que pueden ver esta biblioteca privada.</p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {users.filter((account) => account.roleName !== 'Administrador').map((account) => (
-                            <label key={account.id} className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-violet-200 dark:border-violet-900/60 bg-white dark:bg-[#0B1120] text-xs cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={selectedAccessUserIds.includes(account.id)}
-                                onChange={() => setSelectedAccessUserIds((previous) => previous.includes(account.id) ? previous.filter((id) => id !== account.id) : [...previous, account.id])}
-                              />
-                              <span>{account.displayName} (@{account.username})</span>
-                            </label>
-                          ))}
-                        </div>
-                        <div className="flex justify-end gap-2">
-                          <button type="button" onClick={() => setAccessLibraryId(null)} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Cancelar</button>
-                          <button type="button" onClick={() => void handleSavePrivateAccess(lib.id)} className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold">Guardar permisos</button>
-                        </div>
-                      </div>
-                    )}
+                      ))}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setAccessLibraryId(null)} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">Cancelar</button>
+                      <button type="button" onClick={() => void handleSavePrivateAccess(lib.id)} className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold">Guardar permisos</button>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
+                )}
+              </section>
+            ))}
           </div>
         </div>
       )}
