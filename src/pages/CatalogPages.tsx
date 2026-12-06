@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Play,
   Film,
@@ -123,6 +123,8 @@ export function CatalogPage({
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [favoriteAlbumKeys, setFavoriteAlbumKeys] = useState<string[]>([]);
+  const musicGroupHistoryRef = useRef(false);
+  const seriesDetailHistoryRef = useRef(false);
 
   const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
 
@@ -183,6 +185,41 @@ export function CatalogPage({
     }));
   }
 
+
+  function pushCatalogSubview(kind: 'music' | 'series') {
+    const currentState = window.history.state && typeof window.history.state === 'object'
+      ? window.history.state as Record<string, unknown>
+      : {};
+    window.history.pushState({
+      ...currentState,
+      zyShareMusicSubview: kind === 'music' || Boolean(currentState.zyShareMusicSubview),
+      zyShareSeriesSubview: kind === 'series' || Boolean(currentState.zyShareSeriesSubview),
+    }, '', window.location.href);
+    if (kind === 'music') musicGroupHistoryRef.current = true;
+    else seriesDetailHistoryRef.current = true;
+  }
+
+  function closeMusicGroup() {
+    if (musicGroupHistoryRef.current) {
+      window.history.back();
+      return;
+    }
+    setSelectedMusicGroup(null);
+  }
+
+  function closeSeriesDetail() {
+    if (seriesDetailHistoryRef.current) {
+      window.history.back();
+      return;
+    }
+    setSelectedSeries(null);
+  }
+
+  function openMusicGroup(groupKey: string) {
+    if (!musicGroupHistoryRef.current) pushCatalogSubview('music');
+    setSelectedMusicGroup(groupKey);
+  }
+
   async function loadSectionData() {
     setLoading(true);
     try {
@@ -204,18 +241,42 @@ export function CatalogPage({
 
   useEffect(() => {
     setSelectedSeries(null);
+    setSelectedMusicGroup(null);
     void loadSectionData();
     if (section === 'music') void loadFavoriteAlbumKeys();
     const refreshFavorites = () => {
       void loadSectionData();
       if (section === 'music') void loadFavoriteAlbumKeys();
     };
+    const handleBrowserBack = (event: PopStateEvent) => {
+      const state = event.state && typeof event.state === 'object'
+        ? event.state as Record<string, unknown>
+        : {};
+      if (musicGroupHistoryRef.current && !state.zyShareMusicSubview) {
+        musicGroupHistoryRef.current = false;
+        setSelectedMusicGroup(null);
+      }
+      if (seriesDetailHistoryRef.current && !state.zyShareSeriesSubview) {
+        seriesDetailHistoryRef.current = false;
+        setSelectedSeries(null);
+      }
+    };
     window.addEventListener('zy:favorites-changed', refreshFavorites);
-    return () => window.removeEventListener('zy:favorites-changed', refreshFavorites);
+    window.addEventListener('popstate', handleBrowserBack);
+    return () => {
+      window.removeEventListener('zy:favorites-changed', refreshFavorites);
+      window.removeEventListener('popstate', handleBrowserBack);
+      if (musicGroupHistoryRef.current || seriesDetailHistoryRef.current) {
+        musicGroupHistoryRef.current = false;
+        seriesDetailHistoryRef.current = false;
+        window.history.back();
+      }
+    };
   }, [section]);
 
   async function openSeriesDetail(seriesId: number) {
     const res = await apiFetch<NonNullable<typeof selectedSeries>>(`/api/catalog/series/${seriesId}`);
+    if (!seriesDetailHistoryRef.current) pushCatalogSubview('series');
     setSelectedSeries(res);
   }
 
@@ -280,7 +341,7 @@ export function CatalogPage({
       <div className="space-y-6">
         <button
           type="button"
-          onClick={() => setSelectedSeries(null)}
+          onClick={closeSeriesDetail}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
         >
           <ChevronLeft className="w-4 h-4" />
@@ -566,7 +627,7 @@ export function CatalogPage({
                 const isAlbumFavorite = musicView === 'albums' && favoriteAlbumKeys.includes(group.key);
                 return (
                   <article key={group.key} className="relative group overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
-                    <button type="button" onClick={() => setSelectedMusicGroup(group.key)} className="w-full text-left">
+                    <button type="button" onClick={() => openMusicGroup(group.key)} className="w-full text-left">
                       <div className="relative aspect-square bg-gradient-to-br from-violet-950 via-slate-900 to-blue-950 flex items-center justify-center overflow-hidden">
                         {musicView === 'folders' ? (
                           <Folder className="w-12 h-12 text-blue-200/70" />
@@ -616,7 +677,7 @@ export function CatalogPage({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedMusicGroup(null)}
+                    onClick={closeMusicGroup}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" /> Volver
