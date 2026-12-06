@@ -164,6 +164,7 @@ export function MediaPlayerModal({
   }
 
   function switchToMedia(nextId: number) {
+    saveProgress(currentTime, duration);
     setNextPrompt(null);
     setNextCountdown(null);
     onSwitchMedia(nextId);
