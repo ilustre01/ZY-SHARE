@@ -865,7 +865,7 @@ export function registerApiRoutes(
       .prepare(
         `SELECT mv.*, m.library_id, m.file_name, m.size_bytes, m.width, m.height, m.video_codec, m.audio_codec,
                 m.extension, m.thumbnail_path, m.subtitles_json, m.play_count as media_play_count,
-                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'media' AND f.target_id = m.id) as is_favorite,
+                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND ((f.target_type = 'media' AND f.target_id = m.id) OR (f.target_type = 'movie' AND f.target_id = mv.id))) as is_favorite,
                 (SELECT 1 FROM MyList ml WHERE ml.user_id = ? AND ml.target_type = 'media' AND ml.target_id = m.id) as in_my_list
          FROM Movies mv
          JOIN MediaFiles m ON m.id = mv.media_file_id
@@ -1064,8 +1064,8 @@ export function registerApiRoutes(
       .get(req.zyUser!.id, id);
 
     const fav = db
-      .prepare("SELECT 1 FROM Favorites WHERE user_id = ? AND target_type = 'media' AND target_id = ?")
-      .get(req.zyUser!.id, id);
+      .prepare("SELECT 1 FROM Favorites WHERE user_id = ? AND ((target_type = 'media' AND target_id = ?) OR (target_type = 'movie' AND target_id = (SELECT id FROM Movies WHERE media_file_id = ?)))")
+      .get(req.zyUser!.id, id, id);
     const myList = db
       .prepare("SELECT 1 FROM MyList WHERE user_id = ? AND target_type = 'media' AND target_id = ?")
       .get(req.zyUser!.id, id);
@@ -1108,6 +1108,7 @@ export function registerApiRoutes(
               COALESCE(m.height, movieFile.height) as height,
               COALESCE(m.audio_codec, movieFile.audio_codec) as audio_codec,
               COALESCE(m.video_codec, movieFile.video_codec) as video_codec,
+              COALESCE(m.is_missing, movieFile.is_missing) as is_missing,
               mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
               ep.title as episode_title, ep.season_number, ep.episode_number, sr.title as series_title
        FROM Favorites f
@@ -1120,8 +1121,14 @@ export function registerApiRoutes(
        WHERE f.user_id = ? AND f.target_type IN ('media', 'movie')
        ORDER BY f.created_at DESC`
     ).all(user.id) as Array<Record<string, unknown>>;
-    const mediaFavorites = favoriteRows
-      .filter((row) => row.media_file_id && Number(row.library_id) > 0 && canAccessLibrary(user, Number(row.library_id)));
+    const seenFavoriteMediaIds = new Set<number>();
+    const mediaFavorites = favoriteRows.filter((row) => {
+      const mediaId = Number(row.media_file_id);
+      if (!mediaId || Number(row.is_missing) !== 0 || Number(row.library_id) <= 0) return false;
+      if (!canAccessLibrary(user, Number(row.library_id)) || seenFavoriteMediaIds.has(mediaId)) return false;
+      seenFavoriteMediaIds.add(mediaId);
+      return true;
+    });
 
     const seriesFavorites = (db.prepare(
       `SELECT s.*,
@@ -1197,8 +1204,14 @@ export function registerApiRoutes(
     const existing = db.prepare(
       'SELECT id FROM Favorites WHERE user_id = ? AND target_type = ? AND target_id = ?'
     ).get(req.zyUser!.id, targetType, targetId) as { id: number } | undefined;
-    if (existing) {
-      db.prepare('DELETE FROM Favorites WHERE id = ?').run(existing.id);
+    const legacyMovieFavorite = targetType === 'media'
+      ? db.prepare(
+          "SELECT f.id FROM Favorites f JOIN Movies mv ON f.target_type = 'movie' AND mv.id = f.target_id WHERE f.user_id = ? AND mv.media_file_id = ?"
+        ).get(req.zyUser!.id, targetId) as { id: number } | undefined
+      : undefined;
+    if (existing || legacyMovieFavorite) {
+      if (existing) db.prepare('DELETE FROM Favorites WHERE id = ?').run(existing.id);
+      if (legacyMovieFavorite) db.prepare('DELETE FROM Favorites WHERE id = ?').run(legacyMovieFavorite.id);
       return { active: false };
     }
     db.prepare('INSERT OR IGNORE INTO Favorites (user_id, target_type, target_id) VALUES (?, ?, ?)')
