@@ -23,6 +23,7 @@ import {
   buildThumbnailUrl,
 } from '../services/api';
 import type { MediaItem, PlaybackQueueItem, SubtitleTrack } from '../types/zy';
+import { getNextQueueItem as resolveNextQueueItem, getPreviousQueueItem as resolvePreviousQueueItem } from './playbackQueue';
 import { formatBytes, formatDuration } from '../utils/formatters';
 
 interface MediaPlayerModalProps {
@@ -155,31 +156,11 @@ export function MediaPlayerModal({
   }
 
   function getNextQueueItem(): PlaybackQueueItem | null {
-    if (detail?.episode && detail.nextEpisode) {
-      const queued = queue.find((item) => item.id === detail.nextEpisode!.media_file_id);
-      return queued || {
-        id: detail.nextEpisode.media_file_id,
-        title: detail.episode.series_title + ' · T' + detail.nextEpisode.season_number + 'E' + detail.nextEpisode.episode_number + ' — ' + detail.nextEpisode.title,
-        media_type: 'episode',
-        thumbnail_path: detail.nextEpisode.thumbnail_path,
-      };
-    }
-    const currentIndex = queue.findIndex((item) => item.id === mediaId);
-    return currentIndex >= 0 && currentIndex < queue.length - 1 ? queue[currentIndex + 1] : null;
+    return resolveNextQueueItem(queue, mediaId, detail?.episode ? detail.nextEpisode : null);
   }
 
   function getPreviousQueueItem(): PlaybackQueueItem | null {
-    if (detail?.prevEpisode) {
-      const queued = queue.find((item) => item.id === detail.prevEpisode!.media_file_id);
-      return queued || {
-        id: detail.prevEpisode.media_file_id,
-        title: 'Episodio anterior',
-        media_type: 'episode',
-        thumbnail_path: detail.prevEpisode.thumbnail_path,
-      };
-    }
-    const currentIndex = queue.findIndex((item) => item.id === mediaId);
-    return currentIndex > 0 ? queue[currentIndex - 1] : null;
+    return resolvePreviousQueueItem(queue, mediaId, detail?.episode ? detail.prevEpisode : null);
   }
 
   function switchToMedia(nextId: number) {
