@@ -309,7 +309,9 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
                     className={'absolute right-2 bottom-2 p-2 rounded-lg ' + (favoriteMediaIds.has(item.media_file_id) ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
                     <Heart className={'w-4 h-4 ' + (favoriteMediaIds.has(item.media_file_id) ? 'fill-current' : '')} />
                   </button>
-                </article>            })}
+                </article>
+              );
+            })}
           </div>
         </section>
       )}
