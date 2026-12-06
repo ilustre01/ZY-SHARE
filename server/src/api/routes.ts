@@ -104,6 +104,16 @@ export function registerApiRoutes(
     return rows.map((r) => path.resolve(r.folder_path));
   }
 
+  function findMediaSourceByPath(folderPath: string, excludeId?: number): { id: number; library_id: number; is_active: number } | { id: number } | undefined {
+    const pathPredicate = process.platform === 'win32' ? 'lower(folder_path) = lower(?)' : 'folder_path = ?';
+    const sql = excludeId === undefined
+      ? 'SELECT id, library_id, is_active FROM MediaSources WHERE ' + pathPredicate
+      : 'SELECT id FROM MediaSources WHERE ' + pathPredicate + ' AND id <> ?';
+    return (excludeId === undefined
+      ? db.prepare(sql).get(folderPath)
+      : db.prepare(sql).get(folderPath, excludeId)) as { id: number; library_id: number; is_active: number } | { id: number } | undefined;
+  }
+
   function assertMediaFileAccessible(user: AuthenticatedUser, mediaId: number) {
     const media = db
       .prepare(
@@ -356,8 +366,7 @@ export function registerApiRoutes(
       }
       if (!fs.statSync(folderPath).isDirectory()) return reply.code(400).send({ error: 'La ruta indicada no es un directorio' });
 
-      const duplicate = db.prepare('SELECT id, library_id, is_active FROM MediaSources WHERE folder_path = ?').get(folderPath) as
-        | { id: number; library_id: number; is_active: number } | undefined;
+      const duplicate = findMediaSourceByPath(folderPath) as { id: number; library_id: number; is_active: number } | undefined;
       const matchingLibrary = db.prepare(
         'SELECT id FROM Libraries WHERE name = ? COLLATE NOCASE AND category = ? COLLATE NOCASE ORDER BY id ASC LIMIT 1'
       ).get(name, category) as { id: number } | undefined;
@@ -476,7 +485,7 @@ export function registerApiRoutes(
     if (!fs.existsSync(nextPath) || !fs.statSync(nextPath).isDirectory()) {
       return reply.code(400).send({ error: 'La nueva carpeta no existe o no está disponible' });
     }
-    const collision = db.prepare('SELECT id FROM MediaSources WHERE folder_path = ? AND id <> ?').get(nextPath, sourceId);
+    const collision = findMediaSourceByPath(nextPath, sourceId);
     if (collision) return reply.code(409).send({ error: 'Esa ruta ya está registrada como otra fuente' });
     const previousPath = source.folder_path;
     db.prepare("UPDATE MediaSources SET name = ?, folder_path = ?, is_available = 1, last_error = '', updated_at = datetime('now') WHERE id = ?")
