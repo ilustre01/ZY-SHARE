@@ -1135,28 +1135,26 @@ export function registerApiRoutes(
       .filter((row) => canAccessLibrary(user, Number(row.library_id)));
 
     const favoriteAlbums = db.prepare(
-      'SELECT album_key, album_title, artist_name, created_at FROM FavoriteMusicAlbums WHERE user_id = ? ORDER BY created_at DESC'
-    ).all(user.id) as Array<{ album_key: string; album_title: string; artist_name: string; created_at: string }>;
+      'SELECT id, album_key, album_title, artist_name, created_at FROM FavoriteMusicAlbums WHERE user_id = ? ORDER BY created_at DESC'
+    ).all(user.id) as Array<{ id: number; album_key: string; album_title: string; artist_name: string; created_at: string }>;
 
-    const accessibleMusic = (db.prepare(
-      `SELECT m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
+    const favoriteAlbumTracks = db.prepare(
+      \`SELECT fat.favorite_album_id, m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
               m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json, m.created_at
-       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0 ORDER BY m.created_at DESC`
-    ).all() as Array<Record<string, unknown>>)
-      .filter((row) => canAccessLibrary(user, Number(row.library_id)));
+       FROM FavoriteMusicAlbumTracks fat
+       JOIN MediaFiles m ON m.id = fat.media_file_id
+       WHERE m.media_type = 'music' AND m.is_missing = 0
+       ORDER BY m.created_at DESC\`
+    ).all() as Array<Record<string, unknown>>;
 
     const albums = favoriteAlbums.map((album) => ({
       album_key: album.album_key,
       title: album.album_title,
       artist: album.artist_name,
       created_at: album.created_at,
-      tracks: accessibleMusic.filter((track) =>
-        getMusicAlbumKey({
-          relative_path: String(track.relative_path || ''),
-          file_name: String(track.file_name || ''),
-          metadata_json: String(track.metadata_json || '{}'),
-        }).key === album.album_key
-      ),
+      tracks: favoriteAlbumTracks
+        .filter((track) => Number(track.favorite_album_id) === album.id && canAccessLibrary(user, Number(track.library_id)))
+        .map(({ favorite_album_id: _favoriteAlbumId, ...track }) => track),
     })).filter((album) => album.tracks.length > 0);
 
     return {
@@ -1234,10 +1232,19 @@ export function registerApiRoutes(
       db.prepare('DELETE FROM FavoriteMusicAlbums WHERE id = ?').run(existing.id);
       return { active: false };
     }
-    db.prepare(
+    const inserted = db.prepare(
       'INSERT OR IGNORE INTO FavoriteMusicAlbums (user_id, album_key, album_title, artist_name) VALUES (?, ?, ?, ?)'
     ).run(user.id, albumKey, title, artist);
-    return { active: true };
+    const favoriteAlbum = db.prepare('SELECT id FROM FavoriteMusicAlbums WHERE user_id = ? AND album_key = ?')
+      .get(user.id, albumKey) as { id: number };
+    const memberInsert = db.prepare('INSERT OR IGNORE INTO FavoriteMusicAlbumTracks (favorite_album_id, media_file_id) VALUES (?, ?)');
+    for (const row of tracks) {
+      const media = db.prepare(
+        "SELECT id FROM MediaFiles WHERE media_type = 'music' AND is_missing = 0 AND library_id = ? AND file_name = ? AND relative_path = ?"
+      ).get(Number(row.library_id), String(row.file_name), String(row.relative_path)) as { id: number } | undefined;
+      if (media) memberInsert.run(favoriteAlbum.id, media.id);
+    }
+    return { active: true, favoriteAlbumId: favoriteAlbum.id };
   });
 
   app.post('/api/user/mylist', { preHandler: requireAuth }, async (req) => {
