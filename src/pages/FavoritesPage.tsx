@@ -118,7 +118,6 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
       body: JSON.stringify({ targetType: 'media', targetId: item.id }),
     });
     await loadFavorites();
-    window.dispatchEvent(new Event('zy:favorites-changed'));
   }
 
   async function removeSeries(item: FavoriteSeries) {
@@ -127,7 +126,6 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
       body: JSON.stringify({ targetType: 'series', targetId: item.id }),
     });
     await loadFavorites();
-    window.dispatchEvent(new Event('zy:favorites-changed'));
   }
 
   async function removeAlbum(album: FavoriteAlbum) {
@@ -136,7 +134,6 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
       body: JSON.stringify({ albumKey: album.album_key, title: album.title, artist: album.artist }),
     });
     await loadFavorites();
-    window.dispatchEvent(new Event('zy:favorites-changed'));
   }
 
   if (loading) {
