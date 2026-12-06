@@ -55,7 +55,13 @@ export function getActiveScanProgress(libraryId?: number): ScanProgress[] {
 }
 
 export function normalizeMediaRoot(input: string): string {
-  const resolved = path.resolve(sanitizeFolderInput(input));
+  // Preserve the original Windows casing so migrated MediaFiles.file_path values
+  // still match their source root. Case-insensitive comparisons are used for identity.
+  return path.resolve(sanitizeFolderInput(input));
+}
+
+function normalizePathKey(value: string): string {
+  const resolved = path.resolve(value);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
@@ -214,8 +220,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     id: number; file_path: string; relative_path: string; file_mtime_ms: number; size_bytes: number;
     is_missing: number; thumbnail_path: string; metadata_json: string; media_type: string;
   }>;
-  const existingByPath = new Map(existingRows.map((r) => [r.file_path, r]));
-  const existingByRelativePath = new Map(existingRows.map((r) => [r.relative_path.replace(/\\/g, '/'), r]));
+  const existingByPath = new Map(existingRows.map((r) => [normalizePathKey(r.file_path), r]));
   const seenIds = new Set<number>();
 
   for (const fullPath of allFiles) {
@@ -232,11 +237,12 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     const subtitles = (mediaType === 'movie' || mediaType === 'episode' || mediaType === 'video')
       ? findSidecarSubtitles(fullPath, allFilesSet) : [];
 
-    let existing = existingByPath.get(fullPath) || existingByRelativePath.get(relativePath);
+    let existing = existingByPath.get(normalizePathKey(fullPath));
     if (!existing) {
-      const globalMatch = db.prepare(
-        'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE m.file_path = ?'
-      ).get(fullPath) as { id: number; library_id: number; source_id: number | null; is_missing: number; owner_active: number | null } | undefined;
+      const globalMatchSql = process.platform === 'win32'
+        ? 'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE lower(m.file_path) = lower(?)'
+        : 'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE m.file_path = ?';
+      const globalMatch = db.prepare(globalMatchSql).get(fullPath) as { id: number; library_id: number; source_id: number | null; is_missing: number; owner_active: number | null } | undefined;
       if (globalMatch) {
         const mayReclaim = globalMatch.library_id === lib.id &&
           (globalMatch.source_id === null || globalMatch.source_id === source.id || globalMatch.owner_active === 0);
@@ -247,7 +253,10 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       }
     }
     if (existing && existing.file_path !== fullPath) {
-      const collision = db.prepare('SELECT id FROM MediaFiles WHERE file_path = ?').get(fullPath) as { id: number } | undefined;
+      const collisionSql = process.platform === 'win32'
+        ? 'SELECT id FROM MediaFiles WHERE lower(file_path) = lower(?)'
+        : 'SELECT id FROM MediaFiles WHERE file_path = ?';
+      const collision = db.prepare(collisionSql).get(fullPath) as { id: number } | undefined;
       if (collision && collision.id !== existing.id) continue;
     }
 
