@@ -45,6 +45,21 @@ function queueOf(items: MediaItem[]): PlaybackQueueItem[] {
   }));
 }
 
+function orderAlbumTracks(items: MediaItem[]): MediaItem[] {
+  return [...items].sort((a, b) => {
+    const getTrack = (item: MediaItem) => {
+      try {
+        const tags = JSON.parse(item.metadata_json || '{}') as Record<string, string>;
+        return Number((tags.track || '').split('/')[0].replace(/[^0-9]/g, '')) || Number.MAX_SAFE_INTEGER;
+      } catch {
+        return Number.MAX_SAFE_INTEGER;
+      }
+    };
+    return getTrack(a) - getTrack(b) || a.file_name.localeCompare(b.file_name);
+  });
+}
+
+
 function musicTitle(item: MediaItem): string {
   try {
     const tags = JSON.parse(item.metadata_json || '{}') as Record<string, string>;
@@ -192,7 +207,7 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 {series.map((item) => (
                   <article key={item.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 space-y-3">
-                    <div className="h-24 rounded-lg bg-blue-950/40 flex items-center justify-center">{item.thumbnail_path ? <img src={item.thumbnail_path} alt={item.title} className="w-full h-full object-cover rounded-lg" /> : <Tv2 className="w-8 h-8 text-blue-300" />}</div>
+                    <div className="h-24 rounded-lg bg-blue-950/40 flex items-center justify-center">{item.first_media_file_id ? <img src={buildThumbnailUrl(item.first_media_file_id)} alt={item.title} className="w-full h-full object-cover rounded-lg" /> : <Tv2 className="w-8 h-8 text-blue-300" />}</div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0"><p className="font-semibold text-sm truncate text-slate-900 dark:text-white">{item.title}</p><p className="text-xs text-slate-500">{item.episode_count} episodios</p></div>
                       <button type="button" onClick={() => void removeSeries(item)} aria-label="Quitar serie de favoritos" className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg"><Heart className="w-4 h-4 fill-current" /></button>
@@ -215,11 +230,12 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">Álbumes</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 {albums.map((album) => {
-                  const cover = album.tracks.find((track) => Boolean(track.thumbnail_path)) || album.tracks[0];
-                  const queue = queueOf(album.tracks);
+                  const orderedTracks = orderAlbumTracks(album.tracks);
+                  const cover = orderedTracks.find((track) => Boolean(track.thumbnail_path)) || orderedTracks[0];
+                  const queue = queueOf(orderedTracks);
                   return (
                     <article key={album.album_key} className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
-                      <button type="button" onClick={() => album.tracks[0] && onPlayMedia(album.tracks[0].id, queue)}
+                      <button type="button" onClick={() => orderedTracks[0] && onPlayMedia(orderedTracks[0].id, queue)}
                         className="group relative block w-full aspect-square bg-gradient-to-br from-violet-950 to-blue-950">
                         {cover?.thumbnail_path && <img src={buildThumbnailUrl(cover.id)} alt={album.title} loading="lazy" className="w-full h-full object-cover" />}
                         <span className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100"><Play className="w-8 h-8 text-white fill-current" /></span>
