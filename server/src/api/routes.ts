@@ -105,7 +105,7 @@ export function registerApiRoutes(
   }
 
   function findMediaSourceByPath(folderPath: string, excludeId?: number): { id: number; library_id: number; is_active: number } | { id: number } | undefined {
-    const pathPredicate = process.platform === 'win32' ? 'lower(folder_path) = lower(?)' : 'folder_path = ?';
+    const pathPredicate = process.platform === 'win32' ? 'folder_path = ? COLLATE NOCASE' : 'folder_path = ?';
     const sql = excludeId === undefined
       ? 'SELECT id, library_id, is_active FROM MediaSources WHERE ' + pathPredicate
       : 'SELECT id FROM MediaSources WHERE ' + pathPredicate + ' AND id <> ?';
