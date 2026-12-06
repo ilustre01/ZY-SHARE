@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Film, Tv, Music, Image as ImageIcon, Play } from 'lucide-react';
 import { apiFetch, buildThumbnailUrl } from '../services/api';
-import type { MediaItem, TVChannel } from '../types/zy';
+import type { MediaItem, PlaybackQueueItem, TVChannel } from '../types/zy';
 import { ZyShareLogo } from '../components/ZyShareLogo';
 
 interface SmartTvModeProps {
   onExit: () => void;
-  onPlayMedia: (mediaId: number) => void;
+  onPlayMedia: (mediaId: number, queue?: PlaybackQueueItem[]) => void;
   onOpenLiveTv: () => void;
 }
 
@@ -122,7 +122,7 @@ export function SmartTvMode({ onExit, onPlayMedia, onOpenLiveTv }: SmartTvModePr
                   key={item.id}
                   data-tv-tile
                   type="button"
-                  onClick={() => onPlayMedia(item.id)}
+                  onClick={() => onPlayMedia(item.id, items.map((entry) => ({ id: entry.id, title: entry.movie_title || entry.episode_title || entry.file_name, thumbnail_path: entry.thumbnail_path, media_type: entry.media_type })))}
                   className={`text-left rounded-2xl overflow-hidden border-2 transition-transform ${
                     focused
                       ? 'border-blue-500 scale-[1.02] bg-[#0F172A]'
