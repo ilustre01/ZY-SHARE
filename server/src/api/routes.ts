@@ -652,12 +652,18 @@ export function registerApiRoutes(
     bodyLimit: 2 * 1024 * 1024 * 1024,
   }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
-    const library = db.prepare('SELECT id, folder_path FROM Libraries WHERE id = ?').get(id) as
-      | { id: number; folder_path: string }
+    const library = db.prepare('SELECT id, name FROM Libraries WHERE id = ?').get(id) as
+      | { id: number; name: string }
       | undefined;
     if (!library) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
 
-    const query = (req.query || {}) as { relativePath?: string };
+    const query = (req.query || {}) as { relativePath?: string; sourceId?: string };
+    const requestedSourceId = Number(query.sourceId || 0);
+    const source = requestedSourceId
+      ? db.prepare('SELECT id, folder_path FROM MediaSources WHERE id = ? AND library_id = ? AND is_active = 1').get(requestedSourceId, id) as { id: number; folder_path: string } | undefined
+      : db.prepare('SELECT id, folder_path FROM MediaSources WHERE library_id = ? AND is_active = 1 ORDER BY id ASC LIMIT 1').get(id) as { id: number; folder_path: string } | undefined;
+    if (!source) return reply.code(404).send({ error: 'Fuente activa de la biblioteca no encontrada' });
+    const sourceRoot = source.folder_path;
     const requestedPath = String(query.relativePath || '').trim().replace(/\\/g, '/');
     const segments = requestedPath.split('/').filter(Boolean);
     if (
@@ -671,8 +677,8 @@ export function registerApiRoutes(
     const safeSegments = segments.map((part) => part.replace(/[<>:"|?*\x00-\x1f]/g, '_').trim()).filter(Boolean);
     if (safeSegments.length === 0) return reply.code(400).send({ error: 'Nombre de archivo inválido' });
     const relativePath = safeSegments.join(path.sep);
-    const targetPath = path.resolve(library.folder_path, relativePath);
-    if (!isPathInsideDirectory(targetPath, library.folder_path)) {
+    const targetPath = path.resolve(sourceRoot, relativePath);
+    if (!isPathInsideDirectory(targetPath, sourceRoot)) {
       return reply.code(403).send({ error: 'La ruta de destino sale de la biblioteca autorizada' });
     }
 
@@ -684,7 +690,7 @@ export function registerApiRoutes(
     try {
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
       await pipeline(body, fs.createWriteStream(targetPath, { flags: 'w' }));
-      logActivity(db, req.zyUser!.id, 'media_uploaded', 'libraries', `Archivo '${relativePath}' subido a '${library.folder_path}'`, req.ip);
+      logActivity(db, req.zyUser!.id, 'media_uploaded', 'libraries', `Archivo '${relativePath}' subido a '${sourceRoot}'`, req.ip);
       return { ok: true, relativePath };
     } catch (err) {
       try { if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath); } catch { /* ignore partial-file cleanup */ }
