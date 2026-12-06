@@ -240,7 +240,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     let existing = existingByPath.get(normalizePathKey(fullPath));
     if (!existing) {
       const globalMatchSql = process.platform === 'win32'
-        ? 'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE lower(m.file_path) = lower(?)'
+        ? 'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE m.file_path = ? COLLATE NOCASE'
         : 'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE m.file_path = ?';
       const globalMatch = db.prepare(globalMatchSql).get(fullPath) as { id: number; library_id: number; source_id: number | null; is_missing: number; owner_active: number | null } | undefined;
       if (globalMatch) {
@@ -254,7 +254,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     }
     if (existing && existing.file_path !== fullPath) {
       const collisionSql = process.platform === 'win32'
-        ? 'SELECT id FROM MediaFiles WHERE lower(file_path) = lower(?)'
+        ? 'SELECT id FROM MediaFiles WHERE file_path = ? COLLATE NOCASE'
         : 'SELECT id FROM MediaFiles WHERE file_path = ?';
       const collision = db.prepare(collisionSql).get(fullPath) as { id: number } | undefined;
       if (collision && collision.id !== existing.id) continue;
