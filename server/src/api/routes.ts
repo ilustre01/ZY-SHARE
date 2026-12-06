@@ -1215,7 +1215,7 @@ export function registerApiRoutes(
     }
     const user = req.zyUser!;
     const tracks = (db.prepare(
-      `SELECT m.library_id, m.file_name, m.relative_path, m.metadata_json
+      `SELECT m.id, m.library_id, m.file_name, m.relative_path, m.metadata_json
        FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0`
     ).all() as Array<Record<string, unknown>>)
       .filter((row) => canAccessLibrary(user, Number(row.library_id)))
@@ -1232,17 +1232,14 @@ export function registerApiRoutes(
       db.prepare('DELETE FROM FavoriteMusicAlbums WHERE id = ?').run(existing.id);
       return { active: false };
     }
-    const inserted = db.prepare(
+    db.prepare(
       'INSERT OR IGNORE INTO FavoriteMusicAlbums (user_id, album_key, album_title, artist_name) VALUES (?, ?, ?, ?)'
     ).run(user.id, albumKey, title, artist);
     const favoriteAlbum = db.prepare('SELECT id FROM FavoriteMusicAlbums WHERE user_id = ? AND album_key = ?')
       .get(user.id, albumKey) as { id: number };
     const memberInsert = db.prepare('INSERT OR IGNORE INTO FavoriteMusicAlbumTracks (favorite_album_id, media_file_id) VALUES (?, ?)');
     for (const row of tracks) {
-      const media = db.prepare(
-        "SELECT id FROM MediaFiles WHERE media_type = 'music' AND is_missing = 0 AND library_id = ? AND file_name = ? AND relative_path = ?"
-      ).get(Number(row.library_id), String(row.file_name), String(row.relative_path)) as { id: number } | undefined;
-      if (media) memberInsert.run(favoriteAlbum.id, media.id);
+      memberInsert.run(favoriteAlbum.id, Number(row.id));
     }
     return { active: true, favoriteAlbumId: favoriteAlbum.id };
   });
