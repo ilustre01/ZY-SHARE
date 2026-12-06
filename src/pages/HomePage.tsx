@@ -450,13 +450,6 @@ function MediaRowSection({
   favoriteMediaIds: Set<number>;
   onToggleFavorite: (mediaId: number) => Promise<void>;
 }) {
-  const queue = items.map((entry) => ({
-    id: entry.media_file_id || entry.id,
-    title: entry.movie_title || entry.episode_title || entry.file_name,
-    thumbnail_path: entry.thumbnail_path,
-    media_type: entry.media_type,
-  }));
-
   return (
     <section className="space-y-4">
       <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">{title}</h2>
@@ -471,7 +464,17 @@ function MediaRowSection({
 
           return (
             <article key={mediaId} className="relative group rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
-              <button type="button" onClick={() => onPlayMedia(mediaId, queue)} className="block w-full text-left">
+              <button type="button" onClick={() => {
+                const isMusicItem = item.media_type === 'music';
+                const queue = items.filter((entry) => (entry.media_type === 'music') === isMusicItem && entry.media_type !== 'photo')
+                  .map((entry) => ({
+                    id: entry.media_file_id || entry.id,
+                    title: entry.movie_title || entry.episode_title || entry.file_name,
+                    thumbnail_path: entry.thumbnail_path,
+                    media_type: entry.media_type,
+                  }));
+                onPlayMedia(mediaId, queue);
+              }} className="block w-full text-left">
                 <div className="relative aspect-video bg-slate-900 overflow-hidden flex items-center justify-center">
                   {item.thumbnail_path ? (
                     <img src={buildThumbnailUrl(mediaId)} alt={displayTitle} loading="lazy" decoding="async"
