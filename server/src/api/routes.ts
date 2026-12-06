@@ -114,6 +114,25 @@ export function registerApiRoutes(
       : db.prepare(sql).get(folderPath, excludeId)) as { id: number; library_id: number; is_active: number } | { id: number } | undefined;
   }
 
+  function getMusicAlbumKey(row: { relative_path: string; file_name: string; metadata_json?: string }): { key: string; title: string; artist: string } {
+    let tags: Record<string, string> = {};
+    try {
+      const parsed = JSON.parse(String(row.metadata_json || '{}')) as Record<string, unknown>;
+      tags = Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key.toLowerCase(), String(value ?? '').trim()]));
+    } catch {
+      tags = {};
+    }
+    const normalizedPath = String(row.relative_path || row.file_name).replace(/\\/g, '/');
+    const parts = normalizedPath.split('/').filter(Boolean);
+    const folder = parts.length > 1 ? parts.slice(0, -1).join('/') : 'Raíz';
+    const album = tags.album || folder.split('/').pop() || 'Sin álbum';
+    const artist = tags.album_artist || tags.albumartist || tags.artist || 'Artista desconocido';
+    const key = tags.album
+      ? 'album:' + artist.toLowerCase() + ':' + album.toLowerCase()
+      : 'folder:' + folder.toLowerCase();
+    return { key, title: album, artist };
+  }
+
   function assertMediaFileAccessible(user: AuthenticatedUser, mediaId: number) {
     const media = db
       .prepare(
@@ -905,11 +924,12 @@ export function registerApiRoutes(
       .prepare(
         `SELECT s.*,
                 (SELECT COUNT(*) FROM Seasons se WHERE se.series_id = s.id) as season_count,
-                (SELECT COUNT(*) FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id WHERE ep.series_id = s.id AND m.is_missing = 0) as episode_count
+                (SELECT COUNT(*) FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id WHERE ep.series_id = s.id AND m.is_missing = 0) as episode_count,
+                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'series' AND f.target_id = s.id) as is_favorite
          FROM Series s
          ORDER BY s.title ASC`
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(user.id) as Array<Record<string, unknown>>;
 
     return { series: rows.filter((r) => canAccessLibrary(user, Number(r.library_id))) };
   });
@@ -930,15 +950,17 @@ export function registerApiRoutes(
       .prepare(
         `SELECT ep.*, m.file_name, m.size_bytes, m.width, m.height, m.extension, m.video_codec, m.audio_codec,
                 m.thumbnail_path, m.subtitles_json,
-                (SELECT position_sec FROM PlaybackHistory h WHERE h.user_id = ? AND h.media_file_id = m.id ORDER BY h.last_played_at DESC LIMIT 1) as position_sec
+                (SELECT position_sec FROM PlaybackHistory h WHERE h.user_id = ? AND h.media_file_id = m.id ORDER BY h.last_played_at DESC LIMIT 1) as position_sec,
+                (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'media' AND f.target_id = m.id) as is_favorite
          FROM Episodes ep
          JOIN MediaFiles m ON m.id = ep.media_file_id
          WHERE ep.series_id = ? AND m.is_missing = 0
          ORDER BY ep.season_number ASC, ep.episode_number ASC`
       )
-      .all(user.id, id);
+      .all(user.id, user.id, id);
 
-    return { series, seasons, episodes };
+    const isFavorite = Boolean(db.prepare("SELECT 1 FROM Favorites WHERE user_id = ? AND target_type = 'series' AND target_id = ?").get(user.id, id));
+    return { series: { ...series, is_favorite: isFavorite ? 1 : 0 }, seasons, episodes };
   });
 
   app.patch('/api/catalog/series/:id', { preHandler: requireAdmin }, async (req, reply) => {
@@ -1067,21 +1089,145 @@ export function registerApiRoutes(
     };
   });
 
-  app.post('/api/user/favorites', { preHandler: requireAuth }, async (req) => {
-    const body = (req.body || {}) as { targetType: string; targetId: number };
-    const existing = db
-      .prepare('SELECT id FROM Favorites WHERE user_id = ? AND target_type = ? AND target_id = ?')
-      .get(req.zyUser!.id, body.targetType, body.targetId) as { id: number } | undefined;
+  app.get('/api/user/favorites', { preHandler: requireAuth }, async (req) => {
+    const user = req.zyUser!;
+    const favoriteRows = db.prepare(
+      \`SELECT f.target_type, f.target_id, f.created_at,
+              m.id as media_file_id, m.library_id, m.file_name, m.relative_path, m.media_type,
+              m.extension, m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json,
+              m.width, m.height, m.audio_codec, m.video_codec,
+              mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
+              ep.title as episode_title, ep.season_number, ep.episode_number, sr.title as series_title
+       FROM Favorites f
+       LEFT JOIN MediaFiles m ON f.target_type = 'media' AND m.id = f.target_id
+       LEFT JOIN Movies directMovie ON f.target_type = 'movie' AND directMovie.id = f.target_id
+       LEFT JOIN MediaFiles movieFile ON movieFile.id = directMovie.media_file_id
+       LEFT JOIN MediaFiles m2 ON f.target_type = 'movie' AND m2.id = directMovie.media_file_id
+       LEFT JOIN Movies mv ON mv.media_file_id = COALESCE(m.id, movieFile.id)
+       LEFT JOIN Episodes ep ON ep.media_file_id = COALESCE(m.id, movieFile.id)
+       LEFT JOIN Series sr ON sr.id = ep.series_id
+       WHERE f.user_id = ? AND f.target_type IN ('media', 'movie')
+       ORDER BY f.created_at DESC\`
+    ).all(user.id) as Array<Record<string, unknown>>;
+    const mediaFavorites = favoriteRows
+      .map((row) => row.media_file_id ? row : { ...row, media_file_id: row.target_type === 'movie' ? row.media_file_id : null })
+      .filter((row) => row.media_file_id && Number(row.library_id) > 0 && canAccessLibrary(user, Number(row.library_id)));
 
+    const seriesFavorites = (db.prepare(
+      \`SELECT s.*,
+              (SELECT COUNT(*) FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id WHERE ep.series_id = s.id AND m.is_missing = 0) as episode_count,
+              (SELECT ep.media_file_id FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id
+               WHERE ep.series_id = s.id AND m.is_missing = 0 ORDER BY ep.season_number, ep.episode_number LIMIT 1) as first_media_file_id,
+              (SELECT m.thumbnail_path FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id
+               WHERE ep.series_id = s.id AND m.is_missing = 0 ORDER BY ep.season_number, ep.episode_number LIMIT 1) as thumbnail_path
+       FROM Favorites f JOIN Series s ON f.target_type = 'series' AND s.id = f.target_id
+       WHERE f.user_id = ? ORDER BY f.created_at DESC\`
+    ).all(user.id) as Array<Record<string, unknown>>)
+      .filter((row) => canAccessLibrary(user, Number(row.library_id)));
+
+    const favoriteAlbums = db.prepare(
+      'SELECT album_key, album_title, artist_name, created_at FROM FavoriteMusicAlbums WHERE user_id = ? ORDER BY created_at DESC'
+    ).all(user.id) as Array<{ album_key: string; album_title: string; artist_name: string; created_at: string }>;
+
+    const accessibleMusic = (db.prepare(
+      \`SELECT m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
+              m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json, m.created_at
+       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0 ORDER BY m.created_at DESC\`
+    ).all() as Array<Record<string, unknown>>)
+      .filter((row) => canAccessLibrary(user, Number(row.library_id)));
+
+    const albums = favoriteAlbums.map((album) => ({
+      album_key: album.album_key,
+      title: album.album_title,
+      artist: album.artist_name,
+      created_at: album.created_at,
+      tracks: accessibleMusic.filter((track) =>
+        getMusicAlbumKey({
+          relative_path: String(track.relative_path || ''),
+          file_name: String(track.file_name || ''),
+          metadata_json: String(track.metadata_json || '{}'),
+        }).key === album.album_key
+      ),
+    })).filter((album) => album.tracks.length > 0);
+
+    return {
+      videos: mediaFavorites.filter((row) => String(row.media_type) !== 'music'),
+      music: mediaFavorites.filter((row) => String(row.media_type) === 'music'),
+      series: seriesFavorites,
+      albums,
+    };
+  });
+
+  app.post('/api/user/favorites', { preHandler: requireAuth }, async (req, reply) => {
+    const body = (req.body || {}) as { targetType?: string; targetId?: number };
+    const targetType = String(body.targetType || '');
+    const targetId = Number(body.targetId);
+    if (!Number.isSafeInteger(targetId) || targetId <= 0 || !['media', 'movie', 'series'].includes(targetType)) {
+      return reply.code(400).send({ error: 'Tipo o identificador de favorito inválido' });
+    }
+
+    let libraryId: number | undefined;
+    if (targetType === 'media') {
+      const target = db.prepare('SELECT library_id, media_type, is_missing FROM MediaFiles WHERE id = ?').get(targetId) as
+        | { library_id: number; media_type: string; is_missing: number } | undefined;
+      if (!target || target.is_missing !== 0) return reply.code(404).send({ error: 'Contenido multimedia no encontrado' });
+      libraryId = target.library_id;
+    } else if (targetType === 'movie') {
+      const target = db.prepare('SELECT m.library_id FROM Movies mv JOIN MediaFiles m ON m.id = mv.media_file_id WHERE mv.id = ? AND m.is_missing = 0').get(targetId) as
+        | { library_id: number } | undefined;
+      if (!target) return reply.code(404).send({ error: 'Película no encontrada' });
+      libraryId = target.library_id;
+    } else {
+      const target = db.prepare('SELECT library_id FROM Series WHERE id = ?').get(targetId) as { library_id: number } | undefined;
+      if (!target) return reply.code(404).send({ error: 'Serie no encontrada' });
+      libraryId = target.library_id;
+    }
+    if (libraryId !== undefined && !canAccessLibrary(req.zyUser!, libraryId)) {
+      return reply.code(403).send({ error: 'No tienes acceso a este contenido' });
+    }
+
+    const existing = db.prepare(
+      'SELECT id FROM Favorites WHERE user_id = ? AND target_type = ? AND target_id = ?'
+    ).get(req.zyUser!.id, targetType, targetId) as { id: number } | undefined;
     if (existing) {
       db.prepare('DELETE FROM Favorites WHERE id = ?').run(existing.id);
       return { active: false };
     }
-    db.prepare('INSERT INTO Favorites (user_id, target_type, target_id) VALUES (?, ?, ?)').run(
-      req.zyUser!.id,
-      body.targetType,
-      body.targetId
-    );
+    db.prepare('INSERT OR IGNORE INTO Favorites (user_id, target_type, target_id) VALUES (?, ?, ?)')
+      .run(req.zyUser!.id, targetType, targetId);
+    return { active: true };
+  });
+
+  app.post('/api/user/favorite-albums', { preHandler: requireAuth }, async (req, reply) => {
+    const body = (req.body || {}) as { albumKey?: string; title?: string; artist?: string };
+    const albumKey = String(body.albumKey || '').trim();
+    const title = String(body.title || '').trim().slice(0, 240);
+    const artist = String(body.artist || '').trim().slice(0, 240);
+    if (!albumKey || albumKey.length > 512 || !title) {
+      return reply.code(400).send({ error: 'Datos del álbum favorito inválidos' });
+    }
+    const user = req.zyUser!;
+    const tracks = (db.prepare(
+      \`SELECT m.library_id, m.file_name, m.relative_path, m.metadata_json
+       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0\`
+    ).all() as Array<Record<string, unknown>>)
+      .filter((row) => canAccessLibrary(user, Number(row.library_id)))
+      .filter((row) => getMusicAlbumKey({
+        relative_path: String(row.relative_path || ''),
+        file_name: String(row.file_name || ''),
+        metadata_json: String(row.metadata_json || '{}'),
+      }).key === albumKey);
+    if (tracks.length === 0) return reply.code(404).send({ error: 'No se encontró música accesible en ese álbum' });
+
+    const existing = db.prepare('SELECT id FROM FavoriteMusicAlbums WHERE user_id = ? AND album_key = ?')
+      .get(user.id, albumKey) as { id: number } | undefined;
+    if (existing) {
+      db.prepare('DELETE FROM FavoriteMusicAlbums WHERE id = ?').run(existing.id);
+      return { active: false };
+    }
+    db.prepare(
+      'INSERT OR IGNORE INTO FavoriteMusicAlbums (user_id, album_key, album_title, artist_name) VALUES (?, ?, ?, ?)'
+    ).run(user.id, albumKey, title, artist);
     return { active: true };
   });
 
