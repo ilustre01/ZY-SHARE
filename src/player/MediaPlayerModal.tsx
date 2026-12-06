@@ -580,6 +580,18 @@ export function MediaPlayerModal({
               </button>
             </div>
 
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-slate-200 font-medium">Reproducción automática</p>
+                <p className="text-[11px] text-slate-400">Continuar con el siguiente elemento de la cola</p>
+              </div>
+              <button type="button" onClick={() => onAutoPlayNextChange(!autoPlayNext)}
+                aria-pressed={autoPlayNext}
+                className={'px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 ' + (autoPlayNext ? 'bg-blue-600 text-white' : 'bg-white/10 text-slate-300')}>
+                {autoPlayNext ? 'Activada' : 'Desactivada'}
+              </button>
+            </div>
+
             {!isMusic && (
               <div>
                 <p className="text-slate-400 mb-1.5">Modo de streaming</p>
