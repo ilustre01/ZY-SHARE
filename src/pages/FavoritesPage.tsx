@@ -188,8 +188,11 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
                       {item.thumbnail_path ? <img src={buildThumbnailUrl(item.id)} alt={titleOf(item)} loading="lazy" className="w-full h-full object-cover" /> : <Film className="w-8 h-8 m-auto text-blue-400/70" />}
                       <span className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100"><Play className="w-8 h-8 text-white fill-current" /></span>
                     </button>
-                    <div className="p-3 flex items-center justify-between gap-2">
-                      <p className="text-sm font-medium truncate text-slate-900 dark:text-white">{titleOf(item)}</p>
+                    <div className="p-3 flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate text-slate-900 dark:text-white">{titleOf(item)}</p>
+                        {item.movie_overview && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{item.movie_overview}</p>}
+                      </div>
                       <button type="button" onClick={() => void removeFavorite(item)} aria-label="Quitar de favoritos"
                         className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 shrink-0"><Heart className="w-4 h-4 fill-current" /></button>
                     </div>
@@ -206,7 +209,11 @@ export function FavoritesPage({ onPlayMedia }: FavoritesPageProps) {
                   <article key={item.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 space-y-3">
                     <div className="h-24 rounded-lg bg-blue-950/40 flex items-center justify-center">{item.first_media_file_id ? <img src={buildThumbnailUrl(item.first_media_file_id)} alt={item.title} className="w-full h-full object-cover rounded-lg" /> : <Tv2 className="w-8 h-8 text-blue-300" />}</div>
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0"><p className="font-semibold text-sm truncate text-slate-900 dark:text-white">{item.title}</p><p className="text-xs text-slate-500">{item.episode_count} episodios</p></div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm truncate text-slate-900 dark:text-white">{item.title}</p>
+                        <p className="text-xs text-slate-500">{item.episode_count} episodios</p>
+                        {item.overview && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{item.overview}</p>}
+                      </div>
                       <button type="button" onClick={() => void removeSeries(item)} aria-label="Quitar serie de favoritos" className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg"><Heart className="w-4 h-4 fill-current" /></button>
                     </div>
                     <button type="button" disabled={!item.first_media_file_id} onClick={() => item.first_media_file_id && onPlayMedia(item.first_media_file_id)}
