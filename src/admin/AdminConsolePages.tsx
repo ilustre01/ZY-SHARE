@@ -92,7 +92,8 @@ export function AdminConsolePage({
     currentPath: string;
     parentPath: string | null;
     directories: Array<{ name: string; path: string }>;
-  }>({ open: false, currentPath: '', parentPath: null, directories: [] });
+    target: 'library' | 'source';
+  }>({ open: false, currentPath: '', parentPath: null, directories: [], target: 'library' });
 
   // User form
   const [newUsername, setNewUsername] = useState('');
@@ -172,14 +173,14 @@ export function AdminConsolePage({
     void loadSection();
   }, [section]);
 
-  async function browseFolder(targetPath = '') {
+  async function browseFolder(targetPath = '', target: 'library' | 'source' = 'library') {
     try {
       const res = await apiFetch<{
         currentPath: string;
         parentPath: string | null;
         directories: Array<{ name: string; path: string }>;
       }>(`/api/system/browse-fs?path=${encodeURIComponent(targetPath)}`);
-      setFsBrowser({ open: true, ...res });
+      setFsBrowser({ open: true, target, ...res });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo explorar esa ruta');
     }
@@ -723,7 +724,7 @@ export function AdminConsolePage({
                   {fsBrowser.parentPath && (
                     <button
                       type="button"
-                      onClick={() => void browseFolder(fsBrowser.parentPath!)}
+                      onClick={() => void browseFolder(fsBrowser.parentPath!, fsBrowser.target)}
                       className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-xs"
                     >
                       Subir nivel
@@ -732,7 +733,8 @@ export function AdminConsolePage({
                   <button
                     type="button"
                     onClick={() => {
-                      setLibPath(fsBrowser.currentPath);
+                      if (fsBrowser.target === 'source') setSourceAddPath(fsBrowser.currentPath);
+                      else setLibPath(fsBrowser.currentPath);
                       setFsBrowser({ ...fsBrowser, open: false });
                     }}
                     className="px-2.5 py-1 rounded bg-blue-600 text-white text-xs font-medium"
@@ -753,7 +755,7 @@ export function AdminConsolePage({
                   <button
                     key={dir.path}
                     type="button"
-                    onClick={() => void browseFolder(dir.path)}
+                    onClick={() => void browseFolder(dir.path, fsBrowser.target)}
                     className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-left text-xs hover:border-blue-500"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
@@ -848,6 +850,11 @@ export function AdminConsolePage({
                       <input value={sourceAddPath} onChange={(e) => setSourceAddPath(e.target.value)}
                         placeholder="D:\Videos\Peliculas o E:\Coleccion\Cine"
                         className="flex-1 min-w-[240px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm font-mono" />
+                      <button type="button" onClick={() => void browseFolder('', 'source')}
+                        title="Buscar carpetas en todas las unidades"
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs">
+                        <FolderOpen className="w-4 h-4" />
+                      </button>
                       <button type="button" onClick={() => void handleAddLibrarySource(lib.id)}
                         className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Agregar y escanear</button>
                       <button type="button" onClick={() => { setSourceAddLibraryId(null); setSourceAddPath(''); }}
