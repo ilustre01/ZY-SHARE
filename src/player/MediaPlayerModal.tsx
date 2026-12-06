@@ -21,7 +21,7 @@ import {
   buildMediaStreamUrl,
   buildSubtitleUrl,
 } from '../services/api';
-import type { MediaItem, SubtitleTrack } from '../types/zy';
+import type { MediaItem, PlaybackQueueItem, SubtitleTrack } from '../types/zy';
 import { formatBytes, formatDuration } from '../utils/formatters';
 
 interface MediaPlayerModalProps {
@@ -29,6 +29,9 @@ interface MediaPlayerModalProps {
   onClose: () => void;
   onSwitchMedia: (nextMediaId: number) => void;
   isAdmin: boolean;
+  queue?: PlaybackQueueItem[];
+  autoPlayNext: boolean;
+  onAutoPlayNextChange: (enabled: boolean) => void;
 }
 
 interface MediaDetailPayload {
@@ -53,6 +56,9 @@ export function MediaPlayerModal({
   mediaId,
   onClose,
   onSwitchMedia,
+  queue = [],
+  autoPlayNext,
+  onAutoPlayNextChange,
 }: MediaPlayerModalProps) {
   const [detail, setDetail] = useState<MediaDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,17 +77,26 @@ export function MediaPlayerModal({
   const [audioTracks, setAudioTracks] = useState<Array<{ id: string; label: string }>>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [nextPrompt, setNextPrompt] = useState<PlaybackQueueItem | null>(null);
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const lastSavedRef = useRef(0);
+  const endedMediaIdRef = useRef<number | null>(null);
+  const autoSwitchStartedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
     setActiveSubIndex(null);
+    setNextPrompt(null);
+    setNextCountdown(null);
+    endedMediaIdRef.current = null;
+    autoSwitchStartedRef.current = false;
+    lastSavedRef.current = 0;
 
     apiFetch<MediaDetailPayload>(`/api/catalog/media/${mediaId}`)
       .then((res) => {
@@ -137,6 +152,74 @@ export function MediaPlayerModal({
     if (detail?.media.media_type === 'music') return audioRef.current;
     return videoRef.current;
   }
+
+  function getNextQueueItem(): PlaybackQueueItem | null {
+    if (detail?.episode && detail.nextEpisode) {
+      const queued = queue.find((item) => item.id === detail.nextEpisode!.media_file_id);
+      return queued || {
+        id: detail.nextEpisode.media_file_id,
+        title: detail.episode.series_title + ' · T' + detail.nextEpisode.season_number + 'E' + detail.nextEpisode.episode_number + ' — ' + detail.nextEpisode.title,
+        media_type: 'episode',
+      };
+    }
+    const currentIndex = queue.findIndex((item) => item.id === mediaId);
+    return currentIndex >= 0 && currentIndex < queue.length - 1 ? queue[currentIndex + 1] : null;
+  }
+
+  function getPreviousQueueItem(): PlaybackQueueItem | null {
+    if (detail?.prevEpisode) {
+      const queued = queue.find((item) => item.id === detail.prevEpisode!.media_file_id);
+      return queued || {
+        id: detail.prevEpisode.media_file_id,
+        title: 'Episodio anterior',
+        media_type: 'episode',
+      };
+    }
+    const currentIndex = queue.findIndex((item) => item.id === mediaId);
+    return currentIndex > 0 ? queue[currentIndex - 1] : null;
+  }
+
+  function switchToNext() {
+    if (!nextPrompt || autoSwitchStartedRef.current) return;
+    autoSwitchStartedRef.current = true;
+    const nextId = nextPrompt.id;
+    setNextPrompt(null);
+    setNextCountdown(null);
+    onSwitchMedia(nextId);
+  }
+
+  function handleMediaEnded() {
+    if (endedMediaIdRef.current === mediaId) return;
+    endedMediaIdRef.current = mediaId;
+    saveProgress(duration, duration, true);
+    const next = getNextQueueItem();
+    if (!next) return;
+    autoSwitchStartedRef.current = false;
+    setNextPrompt(next);
+    setNextCountdown(autoPlayNext ? 8 : null);
+  }
+
+  function cancelNext() {
+    setNextPrompt(null);
+    setNextCountdown(null);
+  }
+
+  useEffect(() => {
+    if (!nextPrompt || nextCountdown === null) return;
+    if (nextCountdown <= 0) {
+      switchToNext();
+      return;
+    }
+    const timer = window.setTimeout(() => setNextCountdown((value) =>
+      value === null ? null : Math.max(0, value - 1)
+    ), 1000);
+    return () => window.clearTimeout(timer);
+  }, [nextPrompt, nextCountdown]);
+
+  useEffect(() => {
+    if (!nextPrompt) return;
+    setNextCountdown(autoPlayNext ? 8 : null);
+  }, [autoPlayNext]);
 
   function togglePlay() {
     const el = getActiveElement();
@@ -276,6 +359,7 @@ export function MediaPlayerModal({
       body: JSON.stringify({ targetType: 'media', targetId: mediaId }),
     });
     setDetail({ ...detail, isFavorite: res.active });
+    window.dispatchEvent(new Event('zy:favorites-changed'));
   }
 
   async function toggleMyList() {
@@ -428,7 +512,7 @@ export function MediaPlayerModal({
                   saveProgress(t, e.currentTarget.duration || duration);
                 }
               }}
-              onEnded={() => saveProgress(duration, duration, true)}
+              onEnded={handleMediaEnded}
               className="hidden"
             />
           </div>
@@ -477,12 +561,7 @@ export function MediaPlayerModal({
                 saveProgress(t, e.currentTarget.duration || duration);
               }
             }}
-            onEnded={() => {
-              saveProgress(duration, duration, true);
-              if (detail.nextEpisode) {
-                onSwitchMedia(detail.nextEpisode.media_file_id);
-              }
-            }}
+            onEnded={handleMediaEnded}
             className="max-h-full max-w-full w-full h-full object-contain rounded-lg"
           >
             {subtitles.map((sub, idx) => (
