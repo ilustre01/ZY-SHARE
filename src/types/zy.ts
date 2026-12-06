@@ -23,6 +23,7 @@ export interface ZyUser {
     theme?: 'dark' | 'light';
     smartTv?: boolean;
     preferredQuality?: string;
+    autoPlayNext?: boolean;
   };
   sessionId?: string;
 }
@@ -59,6 +60,13 @@ export interface SubtitleTrack {
   label: string;
   lang: string;
   path: string;
+}
+
+export interface PlaybackQueueItem {
+  id: number;
+  title: string;
+  thumbnail_path?: string;
+  media_type?: MediaItem['media_type'];
 }
 
 export interface MediaItem {
@@ -136,6 +144,10 @@ export interface SeriesRecord {
   genres_json: string;
   season_count: number;
   episode_count: number;
+  is_favorite?: number;
+  first_media_file_id?: number;
+  thumbnail_path?: string;
+  poster_path?: string;
 }
 
 export interface PlaylistRecord {
@@ -271,6 +283,7 @@ export type AppSection =
   | 'movies'
   | 'series'
   | 'music'
+  | 'favorites'
   | 'photos'
   | 'videos'
   | 'livetv'
