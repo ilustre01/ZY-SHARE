@@ -101,7 +101,53 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     const buf = await rangeRes.arrayBuffer();
     assert.equal(buf.byteLength, 1024);
 
-    // 7. Test SRT -> WebVTT subtitle conversion endpoint
+    // 7. Verify that FFmpeg emits a browser-friendly H.264/yuv420p MP4 stream.
+    const transcodedVideo = await fetch(
+      `${baseUrl}/api/stream/${mediaId}?mode=transcode&quality=360p&st=${encodeURIComponent(setupRes.streamTicket)}`
+    );
+    assert.equal(transcodedVideo.status, 200);
+    assert.match(transcodedVideo.headers.get('content-type') || '', /video\/mp4/i);
+    const transcodedVideoPath = path.join(tempRoot, 'transcoded-video.mp4');
+    fs.writeFileSync(transcodedVideoPath, Buffer.from(await transcodedVideo.arrayBuffer()));
+    const videoProbe = JSON.parse(execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_name,pix_fmt',
+      '-of', 'json', transcodedVideoPath,
+    ], { encoding: 'utf8' }));
+    const transcodedVideoStream = videoProbe.streams.find((stream: { codec_name?: string }) => stream.codec_name === 'h264');
+    assert.ok(transcodedVideoStream, 'transcoded video must use H.264');
+    assert.equal(transcodedVideoStream.pix_fmt, 'yuv420p');
+
+    // 8. Convert a lossless audio file to MP3 when the browser cannot play it directly.
+    const musicDir = path.join(tempRoot, 'music');
+    fs.mkdirSync(musicDir, { recursive: true });
+    const sampleFlac = path.join(musicDir, 'Prueba.Audio.flac');
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=1',
+      '-c:a', 'flac', sampleFlac,
+    ]);
+    const musicLibrary = await fetch(`${baseUrl}/api/libraries`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Música de prueba', category: 'Música', folderPath: musicDir }),
+    }).then((r) => r.json());
+    assert.equal(musicLibrary.scan.addedFiles, 1);
+    const musicCatalog = await fetch(`${baseUrl}/api/catalog/media?type=music`, { headers }).then((r) => r.json());
+    assert.equal(musicCatalog.items.length, 1);
+    const musicId = musicCatalog.items[0].id;
+    const transcodedAudio = await fetch(
+      `${baseUrl}/api/stream/${musicId}?mode=transcode&quality=360p&st=${encodeURIComponent(setupRes.streamTicket)}`
+    );
+    assert.equal(transcodedAudio.status, 200);
+    assert.match(transcodedAudio.headers.get('content-type') || '', /audio\/mpeg/i);
+    const transcodedAudioPath = path.join(tempRoot, 'transcoded-audio.mp3');
+    fs.writeFileSync(transcodedAudioPath, Buffer.from(await transcodedAudio.arrayBuffer()));
+    const audioProbe = JSON.parse(execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_name',
+      '-of', 'json', transcodedAudioPath,
+    ], { encoding: 'utf8' }));
+    assert.ok(audioProbe.streams.some((stream: { codec_name?: string }) => stream.codec_name === 'mp3'));
+
+    // 9. Test SRT -> WebVTT subtitle conversion endpoint
     const subRes = await fetch(
       `${baseUrl}/api/media/${mediaId}/subtitles/0?st=${encodeURIComponent(setupRes.streamTicket)}`
     );
@@ -109,7 +155,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     const subText = await subRes.text();
     assert.match(subText, /^WEBVTT/);
 
-    // 8. Test M3U playlist import
+    // 10. Test M3U playlist import
     const plRes = await fetch(`${baseUrl}/api/livetv/playlists`, {
       method: 'POST',
       headers,
@@ -145,7 +191,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.equal(refreshedChannels.channels.length, 1);
     assert.equal(refreshedChannels.channels[0].is_published, 1);
 
-    // 9. Test session revocation
+    // 11. Test session revocation
     await fetch(`${baseUrl}/api/auth/logout`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${setupRes.token}` },
