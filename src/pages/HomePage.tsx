@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight, Megaphone } from 'lucide-react';
 import { apiFetch, buildThumbnailUrl } from '../services/api';
-import type { AppSection, MediaItem } from '../types/zy';
+import type { AppSection, MediaItem, PlaybackQueueItem } from '../types/zy';
 import { formatDuration } from '../utils/formatters';
 
 interface HomeCatalogResponse {
@@ -45,7 +45,7 @@ interface HomeCatalogResponse {
 
 interface HomePageProps {
   isAdmin: boolean;
-  onPlayMedia: (mediaId: number) => void;
+  onPlayMedia: (mediaId: number, queue?: PlaybackQueueItem[]) => void;
   onNavigate: (section: AppSection) => void;
 }
 
@@ -247,7 +247,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
                 <button
                   key={item.media_file_id}
                   type="button"
-                  onClick={() => onPlayMedia(item.media_file_id)}
+                  onClick={() => onPlayMedia(item.media_file_id, data.continueWatching.map((entry) => ({ id: entry.media_file_id, title: entry.movie_title || entry.episode_title || entry.file_name, thumbnail_path: entry.thumbnail_path, media_type: entry.media_type as MediaItem['media_type'] })))}
                   className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
                 >
                   <div className="relative aspect-video bg-slate-900 overflow-hidden">
@@ -409,7 +409,7 @@ function MediaRowSection({
 }: {
   title: string;
   items: MediaItem[];
-  onPlayMedia: (mediaId: number) => void;
+  onPlayMedia: (mediaId: number, queue?: PlaybackQueueItem[]) => void;
 }) {
   return (
     <section className="space-y-4">
@@ -427,7 +427,12 @@ function MediaRowSection({
             <button
               key={mediaId}
               type="button"
-              onClick={() => onPlayMedia(mediaId)}
+              onClick={() => onPlayMedia(mediaId, items.map((entry) => ({
+                id: entry.media_file_id || entry.id,
+                title: entry.movie_title || entry.episode_title || entry.file_name,
+                thumbnail_path: entry.thumbnail_path,
+                media_type: entry.media_type,
+              })))}
               className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
             >
               <div className="relative aspect-video bg-slate-900 overflow-hidden flex items-center justify-center">
