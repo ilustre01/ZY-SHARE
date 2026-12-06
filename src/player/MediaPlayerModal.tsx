@@ -45,8 +45,8 @@ interface MediaDetailPayload {
     episode_number: number;
     overview: string;
   } | null;
-  nextEpisode?: { media_file_id: number; title: string; season_number: number; episode_number: number } | null;
-  prevEpisode?: { media_file_id: number; title: string; season_number: number; episode_number: number } | null;
+  nextEpisode?: { media_file_id: number; title: string; season_number: number; episode_number: number; thumbnail_path?: string } | null;
+  prevEpisode?: { media_file_id: number; title: string; season_number: number; episode_number: number; thumbnail_path?: string } | null;
   history?: { position_sec: number; duration_sec: number; completed: number } | null;
   isFavorite: boolean;
   inMyList: boolean;
@@ -161,6 +161,7 @@ export function MediaPlayerModal({
         id: detail.nextEpisode.media_file_id,
         title: detail.episode.series_title + ' · T' + detail.nextEpisode.season_number + 'E' + detail.nextEpisode.episode_number + ' — ' + detail.nextEpisode.title,
         media_type: 'episode',
+        thumbnail_path: detail.nextEpisode.thumbnail_path,
       };
     }
     const currentIndex = queue.findIndex((item) => item.id === mediaId);
@@ -174,6 +175,7 @@ export function MediaPlayerModal({
         id: detail.prevEpisode.media_file_id,
         title: 'Episodio anterior',
         media_type: 'episode',
+        thumbnail_path: detail.prevEpisode.thumbnail_path,
       };
     }
     const currentIndex = queue.findIndex((item) => item.id === mediaId);
@@ -181,8 +183,6 @@ export function MediaPlayerModal({
   }
 
   function switchToMedia(nextId: number) {
-    autoSwitchStartedRef.current = false;
-    endedMediaIdRef.current = null;
     setNextPrompt(null);
     setNextCountdown(null);
     onSwitchMedia(nextId);
@@ -191,7 +191,10 @@ export function MediaPlayerModal({
   function switchToNext() {
     if (!nextPrompt || autoSwitchStartedRef.current) return;
     autoSwitchStartedRef.current = true;
-    switchToMedia(nextPrompt.id);
+    const nextId = nextPrompt.id;
+    setNextPrompt(null);
+    setNextCountdown(null);
+    onSwitchMedia(nextId);
   }
 
   function handleMediaEnded() {
