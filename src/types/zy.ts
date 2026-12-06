@@ -27,6 +27,20 @@ export interface ZyUser {
   sessionId?: string;
 }
 
+export interface LibrarySourceRecord {
+  id: number;
+  library_id: number;
+  name: string;
+  folder_path: string;
+  is_active: number;
+  is_available: number;
+  item_count: number;
+  last_scan_at: string | null;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LibraryRecord {
   id: number;
   name: string;
@@ -38,6 +52,7 @@ export interface LibraryRecord {
   created_at: string;
   is_private?: number;
   show_recent?: number;
+  sources?: LibrarySourceRecord[];
 }
 
 export interface SubtitleTrack {
