@@ -56,14 +56,20 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setLoading(true);
-    apiFetch<HomeCatalogResponse>('/api/catalog/home')
-      .then((res) => setData(res))
-      .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inicio'))
-      .finally(() => setLoading(false));
+    const loadHomeCatalog = (initial = false) => {
+      if (initial) setLoading(true);
+      apiFetch<HomeCatalogResponse>('/api/catalog/home')
+        .then((res) => setData(res))
+        .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inicio'))
+        .finally(() => setLoading(false));
+    };
+    loadHomeCatalog(true);
     apiFetch<{ announcements: Array<{ id: number; title: string; message: string; created_at: string }> }>('/api/announcements')
       .then((res) => setAnnouncements(res.announcements))
       .catch(() => setAnnouncements([]));
+    const refreshFavorites = () => loadHomeCatalog(false);
+    window.addEventListener('zy:favorites-changed', refreshFavorites);
+    return () => window.removeEventListener('zy:favorites-changed', refreshFavorites);
   }, []);
 
   if (loading) {
