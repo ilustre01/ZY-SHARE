@@ -21,7 +21,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { apiFetch, getStreamTicket } from '../services/api';
-import type { DashboardStats, LibraryRecord, ZyUser } from '../types/zy';
+import type { DashboardStats, LibraryRecord, LibrarySourceRecord, ZyUser } from '../types/zy';
 import { formatBytes, formatUptime } from '../utils/formatters';
 
 interface AdminConsoleProps {
@@ -80,6 +80,10 @@ export function AdminConsolePage({
   const [libPath, setLibPath] = useState('');
   const [libCreateIfMissing, setLibCreateIfMissing] = useState(false);
   const [libIsPrivate, setLibIsPrivate] = useState(false);
+  const [sourceAddLibraryId, setSourceAddLibraryId] = useState<number | null>(null);
+  const [sourceAddPath, setSourceAddPath] = useState('');
+  const [editingSourceId, setEditingSourceId] = useState<number | null>(null);
+  const [editingSourcePath, setEditingSourcePath] = useState('');
   const [uploadProgress, setUploadProgress] = useState('');
   const [accessLibraryId, setAccessLibraryId] = useState<number | null>(null);
   const [selectedAccessUserIds, setSelectedAccessUserIds] = useState<number[]>([]);
@@ -186,7 +190,7 @@ export function AdminConsolePage({
     setError('');
     setFeedback('');
     try {
-      const res = await apiFetch<{ scan: { addedFiles: number; scannedFiles: number } }>('/api/libraries', {
+      const res = await apiFetch<{ scan: { addedFiles: number; scannedFiles: number }; reusedLibrary?: boolean }>('/api/libraries', {
         method: 'POST',
         body: JSON.stringify({
           name: libName,
@@ -197,7 +201,9 @@ export function AdminConsolePage({
         }),
       });
       setFeedback(
-        `Biblioteca "${libName}" creada y escaneada (${res.scan.addedFiles} archivos nuevos de ${res.scan.scannedFiles}).`
+        res.reusedLibrary
+          ? `Fuente añadida a la biblioteca "${libName}" (${res.scan.addedFiles} archivos nuevos de ${res.scan.scannedFiles}).`
+          : `Biblioteca "${libName}" creada y escaneada (${res.scan.addedFiles} archivos nuevos de ${res.scan.scannedFiles}).`
       );
       setLibName('');
       setLibPath('');
@@ -208,7 +214,7 @@ export function AdminConsolePage({
     }
   }
 
-  async function handleUploadFilesToLibrary(libraryId: number, files: File[]) {
+  async function handleUploadFilesToLibrary(libraryId: number, files: File[], sourceId?: number) {
     if (files.length === 0) return;
     setError('');
     setFeedback('');
@@ -219,7 +225,8 @@ export function AdminConsolePage({
       const relativePath = file.webkitRelativePath || file.name;
       setUploadProgress(`Subiendo ${index + 1} de ${files.length}: ${relativePath}`);
       try {
-        await apiFetch(`/api/libraries/${libraryId}/upload-file?relativePath=${encodeURIComponent(relativePath)}`, {
+        const sourceQuery = sourceId ? '&sourceId=' + sourceId : '';
+        await apiFetch(`/api/libraries/${libraryId}/upload-file?relativePath=${encodeURIComponent(relativePath)}${sourceQuery}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: file,
@@ -231,8 +238,11 @@ export function AdminConsolePage({
     }
     setUploadProgress('Actualizando el catálogo de la biblioteca…');
     try {
+      const scanEndpoint = sourceId
+        ? `/api/libraries/${libraryId}/sources/${sourceId}/scan`
+        : `/api/libraries/${libraryId}/scan`;
       const scan = await apiFetch<{ scan: { addedFiles: number; updatedFiles: number; scannedFiles: number } }>(
-        `/api/libraries/${libraryId}/scan`,
+        scanEndpoint,
         { method: 'POST' }
       );
       setFeedback(`${uploaded} archivos subidos. Escaneo: ${scan.scan.addedFiles} nuevos y ${scan.scan.updatedFiles} actualizados.`);
@@ -242,6 +252,73 @@ export function AdminConsolePage({
       setError(err instanceof Error ? err.message : 'Los archivos se subieron, pero no se pudo completar el escaneo');
     } finally {
       setUploadProgress('');
+    }
+  }
+
+  async function handleAddLibrarySource(libraryId: number) {
+    if (!sourceAddPath.trim()) {
+      setError('Escribe la ruta de la nueva carpeta.');
+      return;
+    }
+    try {
+      const result = await apiFetch<{ source: LibrarySourceRecord; scan: { addedFiles: number; scannedFiles: number } }>(
+        '/api/libraries/' + libraryId + '/sources',
+        { method: 'POST', body: JSON.stringify({ folderPath: sourceAddPath }) }
+      );
+      setFeedback('Fuente "' + result.source.name + '" añadida: ' + result.scan.addedFiles + ' archivos nuevos.');
+      setSourceAddLibraryId(null);
+      setSourceAddPath('');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo agregar la fuente');
+    }
+  }
+
+  async function handleEditLibrarySource(libraryId: number, sourceId: number) {
+    if (!editingSourcePath.trim()) {
+      setError('Escribe la nueva ruta de la fuente.');
+      return;
+    }
+    try {
+      const result = await apiFetch<{ source: LibrarySourceRecord; scan: { addedFiles: number; updatedFiles: number } }>(
+        '/api/libraries/' + libraryId + '/sources/' + sourceId,
+        { method: 'PATCH', body: JSON.stringify({ folderPath: editingSourcePath }) }
+      );
+      setFeedback('Ruta de "' + result.source.name + '" actualizada. ' + result.scan.updatedFiles + ' archivos reconciliados.');
+      setEditingSourceId(null);
+      setEditingSourcePath('');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar la ruta');
+    }
+  }
+
+  async function handleScanLibrarySource(libraryId: number, sourceId: number) {
+    try {
+      const result = await apiFetch<{ scan: { scannedFiles: number; addedFiles: number; updatedFiles: number; missingFiles: number; status: string; error?: string } }>(
+        '/api/libraries/' + libraryId + '/sources/' + sourceId + '/scan',
+        { method: 'POST' }
+      );
+      setFeedback(result.scan.status === 'error'
+        ? 'La fuente no está disponible. Se conservaron sus registros. ' + (result.scan.error || '')
+        : 'Fuente escaneada: ' + result.scan.scannedFiles + ' revisados, ' + result.scan.addedFiles + ' nuevos, ' + result.scan.updatedFiles + ' actualizados y ' + result.scan.missingFiles + ' ausentes.');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo escanear la fuente');
+    }
+  }
+
+  async function handleRemoveLibrarySource(libraryId: number, source: LibrarySourceRecord) {
+    const confirmed = window.confirm(
+      '¿Retirar la fuente "' + source.name + '"? Los archivos del catálogo se ocultarán, pero sus registros, favoritos e historial se conservarán. No se borrarán archivos del disco.'
+    );
+    if (!confirmed) return;
+    try {
+      await apiFetch('/api/libraries/' + libraryId + '/sources/' + source.id, { method: 'DELETE' });
+      setFeedback('Fuente "' + source.name + '" retirada. Sus registros históricos se conservaron y no se eliminó ningún archivo del disco.');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo retirar la fuente');
     }
   }
 
