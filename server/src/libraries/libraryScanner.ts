@@ -120,7 +120,7 @@ export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgres
   if (!lib) throw new Error('Biblioteca no encontrada');
   if (scanningLibraries.has(libraryId)) throw new Error('Ya hay un escaneo en curso para esta biblioteca');
 
-  let sources = db.prepare('SELECT id, library_id, name, folder_path, is_active FROM MediaSources WHERE library_id = ? AND is_active = 1 ORDER BY id').all(libraryId) as SourceRow[];
+  let sources = db.prepare('SELECT id, library_id, name, folder_path, is_active FROM MediaSources WHERE library_id = ? AND is_active = 1 ORDER BY id').all(libraryId) as unknown as SourceRow[];
   const registeredSourceCount = (db.prepare('SELECT COUNT(*) as cnt FROM MediaSources WHERE library_id = ?').get(libraryId) as { cnt: number }).cnt;
   if (registeredSourceCount > 0 && sources.length === 0) {
     const emptyResult: ScanProgress = { libraryId, libraryName: lib.name, status: 'completed', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, error: 'La biblioteca no tiene fuentes activas.' };
