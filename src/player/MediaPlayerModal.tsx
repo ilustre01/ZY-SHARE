@@ -488,10 +488,20 @@ export function MediaPlayerModal({
             </div>
             <audio
               ref={audioRef}
+              key={`${mediaId}-${streamMode}`}
               src={streamUrl}
               autoPlay
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
+              onError={() => {
+                if (streamMode !== 'transcode') {
+                  setError('');
+                  setCurrentTime(audioRef.current?.currentTime || currentTime);
+                  setStreamMode('transcode');
+                } else {
+                  setError('No se pudo reproducir ni convertir este audio. Comprueba que FFmpeg esté disponible en el servidor y revisa sus registros.');
+                }
+              }}
               onLoadedMetadata={(e) => {
                 const el = e.currentTarget;
                 setDuration(el.duration || detail.media.duration_sec || 0);
@@ -523,11 +533,13 @@ export function MediaPlayerModal({
             onClick={togglePlay}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
-            onError={() => {
-              if (streamMode === 'direct') {
+            onError={(e) => {
+              if (streamMode !== 'transcode') {
+                setError('');
+                setCurrentTime(e.currentTarget.currentTime || currentTime);
                 setStreamMode('transcode');
               } else {
-                setError('El navegador no pudo reproducir este formato. Verifica la compatibilidad o FFmpeg.');
+                setError('No se pudo reproducir el vídeo ni convertirlo a un formato compatible. Comprueba FFmpeg y consulta los registros del servidor para ver el error exacto.');
               }
             }}
             onLoadedMetadata={(e) => {
