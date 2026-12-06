@@ -565,39 +565,42 @@ export function CatalogPage({
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
               {activeMusicGroups.map((group) => {
                 const coverTrack = group.tracks.find((track) => Boolean(track.thumbnail_path)) || group.tracks[0];
+                const isAlbumFavorite = musicView === 'albums' && favoriteAlbumKeys.includes(group.key);
                 return (
-                  <button
-                    key={group.key}
-                    type="button"
-                    onClick={() => setSelectedMusicGroup(group.key)}
-                    className="group text-left overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
-                  >
-                    <div className="relative aspect-square bg-gradient-to-br from-violet-950 via-slate-900 to-blue-950 flex items-center justify-center overflow-hidden">
-                      {musicView === 'folders' ? (
-                        <Folder className="w-12 h-12 text-blue-200/70" />
-                      ) : (
-                        <Music className="w-12 h-12 text-violet-200/80" />
-                      )}
-                      {coverTrack?.thumbnail_path && (
-                        <img
-                          src={buildThumbnailUrl(coverTrack.id)}
-                          alt={group.title}
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => { event.currentTarget.style.display = 'none'; }}
-                          className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      )}
-                      <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-black/65 text-white text-[10px]">
-                        {group.tracks.length} pistas
-                      </span>
-                    </div>
-                    <div className="p-3 space-y-1">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{group.title}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{group.subtitle}</p>
-                      {group.year && <p className="text-[11px] text-slate-400">{group.year}</p>}
-                    </div>
-                  </button>
+                  <article key={group.key} className="relative group overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+                    <button type="button" onClick={() => setSelectedMusicGroup(group.key)} className="w-full text-left">
+                      <div className="relative aspect-square bg-gradient-to-br from-violet-950 via-slate-900 to-blue-950 flex items-center justify-center overflow-hidden">
+                        {musicView === 'folders' ? (
+                          <Folder className="w-12 h-12 text-blue-200/70" />
+                        ) : (
+                          <Music className="w-12 h-12 text-violet-200/80" />
+                        )}
+                        {coverTrack?.thumbnail_path && (
+                          <img
+                            src={buildThumbnailUrl(coverTrack.id)}
+                            alt={group.title}
+                            loading="lazy"
+                            decoding="async"
+                            onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                            className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        )}
+                        <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-black/65 text-white text-[10px]">{group.tracks.length} pistas</span>
+                      </div>
+                      <div className="p-3 space-y-1">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{group.title}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{group.subtitle}</p>
+                        {group.year && <p className="text-[11px] text-slate-400">{group.year}</p>}
+                      </div>
+                    </button>
+                    {musicView === 'albums' && (
+                      <button type="button" onClick={() => void toggleAlbumFavorite(group)}
+                        aria-label={isAlbumFavorite ? 'Quitar álbum de favoritos' : 'Añadir álbum a favoritos'}
+                        className={'absolute top-2 right-2 p-2 rounded-full bg-black/65 transition-colors ' + (isAlbumFavorite ? 'text-rose-400' : 'text-white hover:text-rose-300')}>
+                        <Heart className={'w-4 h-4 ' + (isAlbumFavorite ? 'fill-current' : '')} />
+                      </button>
+                    )}
+                  </article>
                 );
               })}
             </div>
@@ -655,14 +658,21 @@ export function CatalogPage({
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onPlayMedia(track.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Escuchar</span>
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button type="button" onClick={() => void toggleFavorite('media', track.id)}
+                          aria-label={track.is_favorite ? 'Quitar canción de favoritos' : 'Añadir canción a favoritos'}
+                          className={'p-2 rounded-lg ' + (track.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                          <Heart className={'w-4 h-4 ' + (track.is_favorite ? 'fill-current' : '')} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPlayMedia(track.id, buildMediaQueue(visibleMusicTracks))}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Escuchar</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
