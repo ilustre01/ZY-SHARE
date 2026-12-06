@@ -162,7 +162,6 @@ export function CatalogPage({
         series: { ...previous.series, is_favorite: result.active ? 1 : 0 },
       } : previous);
     }
-    window.dispatchEvent(new Event('zy:favorites-changed'));
   }
 
   async function toggleAlbumFavorite(group: MusicGroup) {
@@ -173,7 +172,6 @@ export function CatalogPage({
     setFavoriteAlbumKeys((previous) => result.active
       ? [...previous.filter((key) => key !== group.key), group.key]
       : previous.filter((key) => key !== group.key));
-    window.dispatchEvent(new Event('zy:favorites-changed'));
   }
 
   function buildMediaQueue(items: MediaItem[]): PlaybackQueueItem[] {
@@ -192,7 +190,6 @@ export function CatalogPage({
         const res = await apiFetch<{ movies: MovieRecord[] }>('/api/catalog/movies');
         setMovies(res.movies);
       } else if (section === 'series') {
-        setSelectedSeries(null);
         const res = await apiFetch<{ series: SeriesRecord[] }>('/api/catalog/series');
         setSeriesList(res.series);
       } else {
@@ -206,6 +203,7 @@ export function CatalogPage({
   }
 
   useEffect(() => {
+    setSelectedSeries(null);
     void loadSectionData();
     if (section === 'music') void loadFavoriteAlbumKeys();
     const refreshFavorites = () => {
