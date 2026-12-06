@@ -1093,16 +1093,26 @@ export function registerApiRoutes(
     const user = req.zyUser!;
     const favoriteRows = db.prepare(
       \`SELECT f.target_type, f.target_id, f.created_at,
-              m.id as media_file_id, m.library_id, m.file_name, m.relative_path, m.media_type,
-              m.extension, m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json,
-              m.width, m.height, m.audio_codec, m.video_codec,
+              COALESCE(m.id, movieFile.id) as media_file_id,
+              COALESCE(m.library_id, movieFile.library_id) as library_id,
+              COALESCE(m.file_name, movieFile.file_name) as file_name,
+              COALESCE(m.relative_path, movieFile.relative_path) as relative_path,
+              COALESCE(m.media_type, movieFile.media_type) as media_type,
+              COALESCE(m.extension, movieFile.extension) as extension,
+              COALESCE(m.size_bytes, movieFile.size_bytes) as size_bytes,
+              COALESCE(m.duration_sec, movieFile.duration_sec) as duration_sec,
+              COALESCE(m.thumbnail_path, movieFile.thumbnail_path) as thumbnail_path,
+              COALESCE(m.metadata_json, movieFile.metadata_json) as metadata_json,
+              COALESCE(m.width, movieFile.width) as width,
+              COALESCE(m.height, movieFile.height) as height,
+              COALESCE(m.audio_codec, movieFile.audio_codec) as audio_codec,
+              COALESCE(m.video_codec, movieFile.video_codec) as video_codec,
               mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
               ep.title as episode_title, ep.season_number, ep.episode_number, sr.title as series_title
        FROM Favorites f
        LEFT JOIN MediaFiles m ON f.target_type = 'media' AND m.id = f.target_id
        LEFT JOIN Movies directMovie ON f.target_type = 'movie' AND directMovie.id = f.target_id
        LEFT JOIN MediaFiles movieFile ON movieFile.id = directMovie.media_file_id
-       LEFT JOIN MediaFiles m2 ON f.target_type = 'movie' AND m2.id = directMovie.media_file_id
        LEFT JOIN Movies mv ON mv.media_file_id = COALESCE(m.id, movieFile.id)
        LEFT JOIN Episodes ep ON ep.media_file_id = COALESCE(m.id, movieFile.id)
        LEFT JOIN Series sr ON sr.id = ep.series_id
@@ -1110,7 +1120,6 @@ export function registerApiRoutes(
        ORDER BY f.created_at DESC\`
     ).all(user.id) as Array<Record<string, unknown>>;
     const mediaFavorites = favoriteRows
-      .map((row) => row.media_file_id ? row : { ...row, media_file_id: row.target_type === 'movie' ? row.media_file_id : null })
       .filter((row) => row.media_file_id && Number(row.library_id) > 0 && canAccessLibrary(user, Number(row.library_id)));
 
     const seriesFavorites = (db.prepare(
