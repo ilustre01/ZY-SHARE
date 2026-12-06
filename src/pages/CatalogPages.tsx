@@ -441,7 +441,7 @@ export function CatalogPage({
             >
               <button
                 type="button"
-                onClick={() => onPlayMedia(mv.media_file_id)}
+                onClick={() => onPlayMedia(mv.media_file_id, filteredMovies.map((movie) => ({ id: movie.media_file_id, title: movie.title, thumbnail_path: movie.thumbnail_path, media_type: 'movie' })))}
                 className="group relative aspect-video bg-slate-900 overflow-hidden flex items-center justify-center"
               >
                 {mv.thumbnail_path ? (
@@ -714,39 +714,34 @@ export function CatalogPage({
       {section === 'videos' && filteredMedia.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {filteredMedia.map((vid) => (
-            <button
-              key={vid.id}
-              type="button"
-              onClick={() => onPlayMedia(vid.id)}
-              className="group text-left rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors"
-            >
-              <div className="aspect-video bg-slate-900 flex items-center justify-center relative">
-                {vid.thumbnail_path ? (
-                  <img
-                    src={buildThumbnailUrl(vid.id)}
-                    alt={vid.file_name}
-                            loading="lazy"
-                            decoding="async"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Video className="w-8 h-8 text-blue-400/70" />
-                )}
-                <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <span className="p-2.5 rounded-full bg-blue-600 text-white">
-                    <Play className="w-4 h-4 fill-current" />
-                  </span>
+            <article key={vid.id} className="group overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+              <button type="button" onClick={() => onPlayMedia(vid.id, buildMediaQueue(filteredMedia))} className="block w-full text-left">
+                <div className="aspect-video bg-slate-900 flex items-center justify-center relative overflow-hidden">
+                  {vid.thumbnail_path ? (
+                    <img src={buildThumbnailUrl(vid.id)} alt={vid.file_name} loading="lazy" decoding="async"
+                      referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  ) : (
+                    <Video className="w-8 h-8 text-blue-400/70" />
+                  )}
+                  <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <span className="p-2.5 rounded-full bg-blue-600 text-white"><Play className="w-4 h-4 fill-current" /></span>
+                  </div>
                 </div>
+              </button>
+              <div className="p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{vid.file_name}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                    {formatBytes(vid.size_bytes)}{vid.duration_sec > 0 ? ' · ' + formatDuration(vid.duration_sec) : ''}
+                  </p>
+                </div>
+                <button type="button" onClick={() => void toggleFavorite('media', vid.id)}
+                  aria-label={vid.is_favorite ? 'Quitar vídeo de favoritos' : 'Añadir vídeo a favoritos'}
+                  className={'p-2 rounded-lg shrink-0 ' + (vid.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                  <Heart className={'w-4 h-4 ' + (vid.is_favorite ? 'fill-current' : '')} />
+                </button>
               </div>
-              <div className="p-3">
-                <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{vid.file_name}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                  {formatBytes(vid.size_bytes)}
-                  {vid.duration_sec > 0 ? ` · ${formatDuration(vid.duration_sec)}` : ''}
-                </p>
-              </div>
-            </button>
+            </article>
           ))}
         </div>
       )}
