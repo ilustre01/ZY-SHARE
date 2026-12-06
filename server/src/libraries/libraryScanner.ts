@@ -121,6 +121,14 @@ export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgres
   if (scanningLibraries.has(libraryId)) throw new Error('Ya hay un escaneo en curso para esta biblioteca');
 
   let sources = db.prepare('SELECT id, library_id, name, folder_path, is_active FROM MediaSources WHERE library_id = ? AND is_active = 1 ORDER BY id').all(libraryId) as SourceRow[];
+  const registeredSourceCount = (db.prepare('SELECT COUNT(*) as cnt FROM MediaSources WHERE library_id = ?').get(libraryId) as { cnt: number }).cnt;
+  if (registeredSourceCount > 0 && sources.length === 0) {
+    const emptyResult: ScanProgress = { libraryId, libraryName: lib.name, status: 'completed', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, error: 'La biblioteca no tiene fuentes activas.' };
+    updateLibraryItemCount(db, libraryId);
+    activeScans.set(libraryId, emptyResult);
+    onProgress?.({ ...emptyResult });
+    return emptyResult;
+  }
   if (sources.length === 0) {
     const legacyPath = normalizeMediaRoot(lib.folder_path);
     const sourceName = path.basename(legacyPath) || lib.name;
@@ -165,9 +173,16 @@ export async function scanLibrarySource(db: DatabaseSync, libraryId: number, sou
   const source = db.prepare('SELECT id, library_id, name, folder_path, is_active FROM MediaSources WHERE id = ? AND library_id = ?').get(sourceId, libraryId) as SourceRow | undefined;
   if (!source || source.is_active !== 1) throw new Error('Fuente multimedia no encontrada o desactivada');
   scanningLibraries.add(libraryId);
+  const initial: ScanProgress = { libraryId, libraryName: lib.name, sourceId, sourceName: source.name, status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0 };
+  activeScans.set(libraryId, initial);
+  onProgress?.({ ...initial });
   try {
-    const result = await scanSourceInternal(db, lib, source, onProgress);
+    const result = await scanSourceInternal(db, lib, source, (progress) => {
+      activeScans.set(libraryId, { ...progress });
+      onProgress?.({ ...progress });
+    });
     updateLibraryItemCount(db, libraryId);
+    activeScans.set(libraryId, { ...result });
     return result;
   } finally {
     scanningLibraries.delete(libraryId);
@@ -219,8 +234,17 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
 
     let existing = existingByPath.get(fullPath) || existingByRelativePath.get(relativePath);
     if (!existing) {
-      const globalMatch = db.prepare('SELECT id FROM MediaFiles WHERE file_path = ?').get(fullPath) as { id: number } | undefined;
-      if (globalMatch) continue;
+      const globalMatch = db.prepare(
+        'SELECT m.id, m.library_id, m.source_id, m.is_missing, s.is_active as owner_active FROM MediaFiles m LEFT JOIN MediaSources s ON s.id = m.source_id WHERE m.file_path = ?'
+      ).get(fullPath) as { id: number; library_id: number; source_id: number | null; is_missing: number; owner_active: number | null } | undefined;
+      if (globalMatch) {
+        const mayReclaim = globalMatch.library_id === lib.id &&
+          (globalMatch.source_id === null || globalMatch.source_id === source.id || globalMatch.owner_active === 0);
+        if (!mayReclaim) continue;
+        existing = db.prepare(
+          'SELECT id, file_path, relative_path, file_mtime_ms, size_bytes, is_missing, thumbnail_path, metadata_json, media_type FROM MediaFiles WHERE id = ?'
+        ).get(globalMatch.id) as typeof existing;
+      }
     }
     if (existing && existing.file_path !== fullPath) {
       const collision = db.prepare('SELECT id FROM MediaFiles WHERE file_path = ?').get(fullPath) as { id: number } | undefined;
@@ -251,8 +275,8 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
         }
       }
       db.prepare(
-        "UPDATE MediaFiles SET file_path = ?, file_name = ?, relative_path = ?, media_type = ?, extension = ?, size_bytes = ?, file_mtime_ms = ?, mime_type = ?, subtitles_json = ?, is_missing = 0, updated_at = datetime('now') WHERE id = ?"
-      ).run(fullPath, fileName, relativePath, mediaType, ext, stat.size, stat.mtimeMs, mimeType, JSON.stringify(subtitles), existing.id);
+        "UPDATE MediaFiles SET library_id = ?, source_id = ?, file_path = ?, file_name = ?, relative_path = ?, media_type = ?, extension = ?, size_bytes = ?, file_mtime_ms = ?, mime_type = ?, subtitles_json = ?, is_missing = 0, updated_at = datetime('now') WHERE id = ?"
+      ).run(lib.id, source.id, fullPath, fileName, relativePath, mediaType, ext, stat.size, stat.mtimeMs, mimeType, JSON.stringify(subtitles), existing.id);
       seenIds.add(existing.id);
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext);
       progress.updatedFiles += 1;
@@ -286,7 +310,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
 
 function updateLibraryItemCount(db: DatabaseSync, libraryId: number): void {
   db.prepare(
-    'UPDATE Libraries SET item_count = (SELECT COUNT(*) FROM MediaFiles m JOIN MediaSources s ON s.id = m.source_id WHERE m.library_id = Libraries.id AND s.is_active = 1 AND m.is_missing = 0) WHERE id = ?'
+    "UPDATE Libraries SET item_count = (SELECT COUNT(*) FROM MediaFiles m JOIN MediaSources s ON s.id = m.source_id WHERE m.library_id = Libraries.id AND s.is_active = 1 AND m.is_missing = 0), last_scan_at = datetime('now') WHERE id = ?"
   ).run(libraryId);
 }
 
