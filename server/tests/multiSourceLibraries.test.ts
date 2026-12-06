@@ -19,6 +19,10 @@ function jsonHeaders(token: string): Record<string, string> {
   return { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
 }
 
+function authHeaders(token: string): Record<string, string> {
+  return { Authorization: 'Bearer ' + token };
+}
+
 function createFixtures(root: string, count: number, prefix: string, extension: string): void {
   fs.mkdirSync(root, { recursive: true });
   for (let index = 0; index < count; index += 1) {
@@ -142,7 +146,7 @@ test('multi-source libraries merge folders, reconcile one source only, preserve 
     fs.writeFileSync(newFile, Buffer.from('new fixture'));
     const sourceScan = await requestJson<{ scan: { addedFiles: number; status: string } }>(
       baseUrl + '/api/libraries/' + first.library.id + '/sources/' + second.source.id + '/scan',
-      { method: 'POST', headers: adminHeaders }
+      { method: 'POST', headers: authHeaders(setup.token) }
     );
     assert.equal(sourceScan.scan.status, 'completed');
     assert.equal(sourceScan.scan.addedFiles, 1);
@@ -228,6 +232,7 @@ test('multi-source libraries merge folders, reconcile one source only, preserve 
     assert.equal(moviesAfterRestart.total, 46);
     assert.equal(musicAfterRestart.total, 7);
   } finally {
+    try { await waitForProbeQueue(); } catch { /* finish best-effort background media work */ }
     try { await server.app.close(); } catch { /* server may already be closed */ }
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
