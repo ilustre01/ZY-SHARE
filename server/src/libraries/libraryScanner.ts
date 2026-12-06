@@ -337,6 +337,12 @@ function syncCatalogRecord(db: DatabaseSync, libraryId: number, mediaFileId: num
   }
 }
 
+export async function waitForProbeQueue(): Promise<void> {
+  while (probeWorkerRunning || probeQueue.length > 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 function enqueueProbe(db: DatabaseSync, mediaId: number, filePath: string, mediaType: string): void {
   probeQueue.push({ mediaId, filePath, mediaType });
   if (!probeWorkerRunning) void processProbeQueue(db);
