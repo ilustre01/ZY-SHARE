@@ -71,14 +71,22 @@ export async function detectFfmpegCapabilities(forceRefresh = false): Promise<{
   }
 
   if (ffmpegAvailable) {
-    try {
-      const { stdout } = await execFileAsync(getFfmpegPath(), ['-hide_banner', '-encoders'], { timeout: 5000 });
-      for (const enc of ['h264_nvenc', 'hevc_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi']) {
-        if (stdout.includes(enc)) hwEncoders.push(enc);
+    // An encoder can be compiled into FFmpeg even when this PC has no
+    // compatible GPU or driver. Test a real frame before advertising it.
+    const encoders = ['h264_nvenc', 'hevc_nvenc', 'h264_qsv', 'h264_amf', 'h264_vaapi'] as const;
+    const checks = await Promise.all(encoders.map(async (encoder) => {
+      try {
+        await execFileAsync(getFfmpegPath(), [
+          '-hide_banner', '-loglevel', 'error',
+          '-f', 'lavfi', '-i', 'color=c=black:s=128x128:d=0.12',
+          '-frames:v', '1', '-an', '-c:v', encoder, '-f', 'null', '-',
+        ], { timeout: 7000, maxBuffer: 1024 * 1024 });
+        return encoder;
+      } catch {
+        return null;
       }
-    } catch {
-      // ignore encoder detection failure
-    }
+    }));
+    hwEncoders.push(...checks.filter((encoder): encoder is typeof encoders[number] => Boolean(encoder)));
   }
 
   cachedToolsStatus = {
