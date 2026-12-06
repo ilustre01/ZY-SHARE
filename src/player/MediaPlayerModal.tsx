@@ -20,6 +20,7 @@ import {
   apiFetch,
   buildMediaStreamUrl,
   buildSubtitleUrl,
+  buildThumbnailUrl,
 } from '../services/api';
 import type { MediaItem, PlaybackQueueItem, SubtitleTrack } from '../types/zy';
 import { formatBytes, formatDuration } from '../utils/formatters';
@@ -179,13 +180,18 @@ export function MediaPlayerModal({
     return currentIndex > 0 ? queue[currentIndex - 1] : null;
   }
 
-  function switchToNext() {
-    if (!nextPrompt || autoSwitchStartedRef.current) return;
-    autoSwitchStartedRef.current = true;
-    const nextId = nextPrompt.id;
+  function switchToMedia(nextId: number) {
+    autoSwitchStartedRef.current = false;
+    endedMediaIdRef.current = null;
     setNextPrompt(null);
     setNextCountdown(null);
     onSwitchMedia(nextId);
+  }
+
+  function switchToNext() {
+    if (!nextPrompt || autoSwitchStartedRef.current) return;
+    autoSwitchStartedRef.current = true;
+    switchToMedia(nextPrompt.id);
   }
 
   function handleMediaEnded() {
@@ -390,6 +396,8 @@ export function MediaPlayerModal({
 
   const isPhoto = detail?.media.media_type === 'photo';
   const isMusic = detail?.media.media_type === 'music';
+  const previousQueueItem = getPreviousQueueItem();
+  const followingQueueItem = getNextQueueItem();
 
   return (
     <div
@@ -705,6 +713,31 @@ export function MediaPlayerModal({
             )}
           </div>
         )}
+        {nextPrompt && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-[min(92%,420px)] p-4 rounded-2xl border border-white/15 bg-[#0B1120]/95 backdrop-blur-xl shadow-2xl space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="w-16 h-16 rounded-lg overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
+                {nextPrompt.thumbnail_path ? (
+                  <img src={buildThumbnailUrl(nextPrompt.id)} alt={nextPrompt.title} className="w-full h-full object-cover" />
+                ) : <Play className="w-6 h-6 text-blue-300" />}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] uppercase tracking-wide text-blue-300">Siguiente contenido</p>
+                <p className="text-sm font-semibold text-white truncate">{nextPrompt.title}</p>
+                <p className="text-xs text-slate-400">{nextCountdown !== null ? 'Comienza en ' + nextCountdown + ' s' : 'Reproducción automática desactivada'}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={switchToNext} className="flex-1 inline-flex justify-center items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+                <Play className="w-3.5 h-3.5 fill-current" /> Reproducir ahora
+              </button>
+              <button type="button" onClick={cancelNext} className="px-3 py-2 rounded-lg border border-white/15 text-slate-200 text-xs">Cancelar</button>
+            </div>
+            <button type="button" onClick={() => onAutoPlayNextChange(!autoPlayNext)} className="text-xs text-slate-400 hover:text-white">
+              {autoPlayNext ? 'Desactivar reproducción automática' : 'Activar reproducción automática'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Transport Controls */}
@@ -731,10 +764,10 @@ export function MediaPlayerModal({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              {detail.prevEpisode && (
+              {previousQueueItem && (
                 <button
                   type="button"
-                  onClick={() => onSwitchMedia(detail.prevEpisode!.media_file_id)}
+                  onClick={() => switchToMedia(previousQueueItem.id)}
                   aria-label="Episodio anterior"
                   className="p-2 rounded-lg hover:bg-white/10 text-slate-200 transition-colors"
                 >
@@ -765,15 +798,15 @@ export function MediaPlayerModal({
               >
                 <RotateCw className="w-4 h-4" />
               </button>
-              {detail.nextEpisode && (
+              {followingQueueItem && (
                 <button
                   type="button"
-                  onClick={() => onSwitchMedia(detail.nextEpisode!.media_file_id)}
-                  aria-label="Siguiente episodio"
+                  onClick={() => switchToMedia(followingQueueItem.id)}
+                  aria-label={isMusic ? 'Siguiente canción' : 'Siguiente contenido'}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
-                  <span>Siguiente episodio</span>
+                  <span>{isMusic ? 'Siguiente canción' : detail.episode ? 'Siguiente episodio' : 'Siguiente'}</span>
                 </button>
               )}
             </div>
