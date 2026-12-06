@@ -32,6 +32,7 @@ test('favorites are persistent per user for films, series, songs and albums', as
   fs.mkdirSync(musicDir, { recursive: true });
   fs.writeFileSync(path.join(moviesDir, 'Pelicula.Favorita.2025.mp4'), Buffer.from('movie test bytes'));
   fs.writeFileSync(path.join(seriesDir, 'Serie Ejemplo', 'Season 01', 'Serie.Ejemplo.S01E01.Piloto.mkv'), Buffer.from('episode test bytes'));
+  fs.writeFileSync(path.join(seriesDir, 'Serie Ejemplo', 'Season 01', 'Serie.Ejemplo.S01E02.Segundo.mkv'), Buffer.from('episode test bytes'));
   fs.writeFileSync(path.join(musicDir, '01 - Cancion Uno.mp3'), Buffer.from('music test bytes'));
   fs.writeFileSync(path.join(musicDir, '02 - Cancion Dos.mp3'), Buffer.from('music test bytes'));
 
@@ -65,7 +66,7 @@ test('favorites are persistent per user for films, series, songs and albums', as
       headers: adminHeaders,
       body: JSON.stringify({ name: 'Favoritos Series', category: 'Series', folderPath: seriesDir }),
     });
-    assert.equal(seriesLibrary.scan.addedFiles, 1);
+    assert.equal(seriesLibrary.scan.addedFiles, 2);
 
     const musicLibrary = await json<{ scan: { addedFiles: number } }>(baseUrl + '/api/libraries', {
       method: 'POST',
@@ -80,6 +81,23 @@ test('favorites are persistent per user for films, series, songs and albums', as
     assert.equal(movieCatalog.movies.length, 1);
     assert.equal(seriesCatalog.series.length, 1);
     assert.equal(musicCatalog.items.length, 2);
+
+    // The server resolves the next episode by season/episode order.
+    const seriesDetail = await json<{ episodes: Array<{ media_file_id: number; season_number: number; episode_number: number }> }>(
+      baseUrl + '/api/catalog/series/' + seriesCatalog.series[0].id,
+      { headers: adminHeaders }
+    );
+    assert.equal(seriesDetail.episodes.length, 2);
+    const firstEpisode = seriesDetail.episodes.find((episode) => episode.episode_number === 1);
+    const secondEpisode = seriesDetail.episodes.find((episode) => episode.episode_number === 2);
+    assert.ok(firstEpisode);
+    assert.ok(secondEpisode);
+    const firstEpisodeDetail = await json<{ nextEpisode: { media_file_id: number; episode_number: number } | null }>(
+      baseUrl + '/api/catalog/media/' + firstEpisode.media_file_id,
+      { headers: adminHeaders }
+    );
+    assert.equal(firstEpisodeDetail.nextEpisode?.media_file_id, secondEpisode.media_file_id);
+    assert.equal(firstEpisodeDetail.nextEpisode?.episode_number, 2);
 
     await json(baseUrl + '/api/admin/users', {
       method: 'POST',
