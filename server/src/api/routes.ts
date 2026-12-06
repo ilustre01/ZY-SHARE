@@ -1215,6 +1215,12 @@ export function registerApiRoutes(
       return reply.code(400).send({ error: 'Datos del álbum favorito inválidos' });
     }
     const user = req.zyUser!;
+    const existing = db.prepare('SELECT id FROM FavoriteMusicAlbums WHERE user_id = ? AND album_key = ?')
+      .get(user.id, albumKey) as { id: number } | undefined;
+    if (existing) {
+      db.prepare('DELETE FROM FavoriteMusicAlbums WHERE id = ?').run(existing.id);
+      return { active: false };
+    }
     const tracks = (db.prepare(
       `SELECT m.id, m.library_id, m.file_name, m.relative_path, m.metadata_json
        FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0`
@@ -1227,12 +1233,6 @@ export function registerApiRoutes(
       }).key === albumKey);
     if (tracks.length === 0) return reply.code(404).send({ error: 'No se encontró música accesible en ese álbum' });
 
-    const existing = db.prepare('SELECT id FROM FavoriteMusicAlbums WHERE user_id = ? AND album_key = ?')
-      .get(user.id, albumKey) as { id: number } | undefined;
-    if (existing) {
-      db.prepare('DELETE FROM FavoriteMusicAlbums WHERE id = ?').run(existing.id);
-      return { active: false };
-    }
     db.prepare(
       'INSERT OR IGNORE INTO FavoriteMusicAlbums (user_id, album_key, album_title, artist_name) VALUES (?, ?, ?, ?)'
     ).run(user.id, albumKey, title, artist);
