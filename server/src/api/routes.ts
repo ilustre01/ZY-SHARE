@@ -1092,7 +1092,7 @@ export function registerApiRoutes(
   app.get('/api/user/favorites', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
     const favoriteRows = db.prepare(
-      \`SELECT f.target_type, f.target_id, f.created_at,
+      `SELECT f.target_type, f.target_id, f.created_at,
               COALESCE(m.id, movieFile.id) as media_file_id,
               COALESCE(m.library_id, movieFile.library_id) as library_id,
               COALESCE(m.file_name, movieFile.file_name) as file_name,
@@ -1117,20 +1117,20 @@ export function registerApiRoutes(
        LEFT JOIN Episodes ep ON ep.media_file_id = COALESCE(m.id, movieFile.id)
        LEFT JOIN Series sr ON sr.id = ep.series_id
        WHERE f.user_id = ? AND f.target_type IN ('media', 'movie')
-       ORDER BY f.created_at DESC\`
+       ORDER BY f.created_at DESC`
     ).all(user.id) as Array<Record<string, unknown>>;
     const mediaFavorites = favoriteRows
       .filter((row) => row.media_file_id && Number(row.library_id) > 0 && canAccessLibrary(user, Number(row.library_id)));
 
     const seriesFavorites = (db.prepare(
-      \`SELECT s.*,
+      `SELECT s.*,
               (SELECT COUNT(*) FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id WHERE ep.series_id = s.id AND m.is_missing = 0) as episode_count,
               (SELECT ep.media_file_id FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id
                WHERE ep.series_id = s.id AND m.is_missing = 0 ORDER BY ep.season_number, ep.episode_number LIMIT 1) as first_media_file_id,
               (SELECT m.thumbnail_path FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id
                WHERE ep.series_id = s.id AND m.is_missing = 0 ORDER BY ep.season_number, ep.episode_number LIMIT 1) as thumbnail_path
        FROM Favorites f JOIN Series s ON f.target_type = 'series' AND s.id = f.target_id
-       WHERE f.user_id = ? ORDER BY f.created_at DESC\`
+       WHERE f.user_id = ? ORDER BY f.created_at DESC`
     ).all(user.id) as Array<Record<string, unknown>>)
       .filter((row) => canAccessLibrary(user, Number(row.library_id)));
 
@@ -1139,9 +1139,9 @@ export function registerApiRoutes(
     ).all(user.id) as Array<{ album_key: string; album_title: string; artist_name: string; created_at: string }>;
 
     const accessibleMusic = (db.prepare(
-      \`SELECT m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
+      `SELECT m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
               m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json, m.created_at
-       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0 ORDER BY m.created_at DESC\`
+       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0 ORDER BY m.created_at DESC`
     ).all() as Array<Record<string, unknown>>)
       .filter((row) => canAccessLibrary(user, Number(row.library_id)));
 
@@ -1217,8 +1217,8 @@ export function registerApiRoutes(
     }
     const user = req.zyUser!;
     const tracks = (db.prepare(
-      \`SELECT m.library_id, m.file_name, m.relative_path, m.metadata_json
-       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0\`
+      `SELECT m.library_id, m.file_name, m.relative_path, m.metadata_json
+       FROM MediaFiles m WHERE m.media_type = 'music' AND m.is_missing = 0`
     ).all() as Array<Record<string, unknown>>)
       .filter((row) => canAccessLibrary(user, Number(row.library_id)))
       .filter((row) => getMusicAlbumKey({
