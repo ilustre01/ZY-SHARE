@@ -1139,12 +1139,12 @@ export function registerApiRoutes(
     ).all(user.id) as Array<{ id: number; album_key: string; album_title: string; artist_name: string; created_at: string }>;
 
     const favoriteAlbumTracks = db.prepare(
-      \`SELECT fat.favorite_album_id, m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
+      `SELECT fat.favorite_album_id, m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
               m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json, m.created_at
        FROM FavoriteMusicAlbumTracks fat
        JOIN MediaFiles m ON m.id = fat.media_file_id
        WHERE m.media_type = 'music' AND m.is_missing = 0
-       ORDER BY m.created_at DESC\`
+       ORDER BY m.created_at DESC`
     ).all() as Array<Record<string, unknown>>;
 
     const albums = favoriteAlbums.map((album) => ({
