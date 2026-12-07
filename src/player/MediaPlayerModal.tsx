@@ -63,6 +63,9 @@ export function MediaPlayerModal({
   onAutoPlayNextChange,
 }: MediaPlayerModalProps) {
   const [detail, setDetail] = useState<MediaDetailPayload | null>(null);
+  // Keep the previous media source mounted while the next item's metadata loads.
+  // This is essential because browsers bind fullscreen to the existing video node.
+  const [streamMediaId, setStreamMediaId] = useState(mediaId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -104,6 +107,7 @@ export function MediaPlayerModal({
       .then((res) => {
         if (!active) return;
         setDetail(res);
+        setStreamMediaId(mediaId);
         setStreamMode(res.nativePlayable || res.media.media_type === 'music' ? 'direct' : 'transcode');
         const resumePos =
           res.history && !res.history.completed && res.history.position_sec > 2
@@ -140,7 +144,7 @@ export function MediaPlayerModal({
     void apiFetch('/api/playback/progress', {
       method: 'POST',
       body: JSON.stringify({
-        mediaFileId: mediaId,
+        mediaFileId: streamMediaId,
         positionSec: pos,
         durationSec: dur,
         completed,
@@ -372,7 +376,7 @@ export function MediaPlayerModal({
   })();
 
   const streamUrl = detail
-    ? buildMediaStreamUrl(mediaId, {
+    ? buildMediaStreamUrl(streamMediaId, {
         mode: streamMode,
         quality: transcodeQuality,
         start: streamMode !== 'direct' ? currentTime : 0,
@@ -453,10 +457,14 @@ export function MediaPlayerModal({
       {/* Main Media Viewport */}
       <div className="flex-1 relative flex items-center justify-center overflow-hidden p-4">
         {loading && (
-          <div className="text-sm text-slate-400">Preparando flujo multimedia...</div>
+          <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+            <div className="px-4 py-2 rounded-xl border border-white/10 bg-[#0B1120]/80 backdrop-blur text-sm text-slate-200">
+              Preparando el siguiente contenido…
+            </div>
+          </div>
         )}
         {error && (
-          <div role="alert" className="max-w-md p-4 rounded-xl border border-red-500/40 bg-red-950/40 text-sm text-red-200">
+          <div role="alert" className="absolute inset-x-4 top-4 z-20 mx-auto max-w-md p-4 rounded-xl border border-red-500/40 bg-red-950/90 text-sm text-red-200 shadow-xl">
             {error}
           </div>
         )}
@@ -521,10 +529,9 @@ export function MediaPlayerModal({
           </div>
         )}
 
-        {!loading && !error && detail && !isPhoto && !isMusic && (
+        {detail && !isPhoto && !isMusic && (
           <video
             ref={videoRef}
-            key={`${mediaId}-${streamMode}-${transcodeQuality}`}
             src={streamUrl}
             autoPlay
             playsInline
@@ -575,7 +582,7 @@ export function MediaPlayerModal({
                 kind="subtitles"
                 label={sub.label}
                 srcLang={sub.lang || 'es'}
-                src={buildSubtitleUrl(mediaId, idx)}
+                src={buildSubtitleUrl(streamMediaId, idx)}
                 default={activeSubIndex === idx}
               />
             ))}
