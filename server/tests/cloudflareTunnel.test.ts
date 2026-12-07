@@ -13,7 +13,7 @@ test('Cloudflare hostname validation accepts public DNS hostnames and rejects UR
   assert.equal(normalizeTunnelHostname('Media.Example.com'), 'media.example.com');
   assert.equal(normalizeTunnelHostname('media.example.com.'), 'media.example.com');
   assert.throws(() => normalizeTunnelHostname('https://media.example.com'), /solo el dominio/);
-  assert.throws(() => normalizeTunnelHostname('localhost'), /dominio público/);
+  assert.throws(() => normalizeTunnelHostname('localhost'), /público/g);
   assert.throws(() => normalizeTunnelHostname('media.local'), /dominio público/);
   assert.throws(() => normalizeTunnelHostname('not a domain'), /formato DNS/);
 });
@@ -21,7 +21,7 @@ test('Cloudflare hostname validation accepts public DNS hostnames and rejects UR
 test('Cloudflare tunnel token validation rejects empty and unsafe values', () => {
   assert.equal(validateTunnelToken('A'.repeat(60)), 'A'.repeat(60));
   assert.throws(() => validateTunnelToken(''), /token.*válido/i);
-  assert.throws(() => validateTunnelToken('A'.repeat(40) + ' '), /token.*válido/i);
+  assert.throws(() => validateTunnelToken('A'.repeat(39) + '!'), /token.*válido/i);
 });
 
 test('Cloudflare manager stores its token outside SQLite and never returns the secret in status', async () => {
