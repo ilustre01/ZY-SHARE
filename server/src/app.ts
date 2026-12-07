@@ -4,7 +4,8 @@ import type { FastifyInstance } from 'fastify';
 import Fastify from 'fastify';
 import middie from '@fastify/middie';
 import websocket from '@fastify/websocket';
-import { closeDatabase, initDatabase } from './database/db.ts';
+import { closeDatabase, getDataDir, initDatabase } from './database/db.ts';
+import { CloudflareTunnelManager } from './remote/cloudflareTunnel.ts';
 import { registerApiRoutes, type WebSocketBroadcastHub } from './api/routes.ts';
 import { getAuthenticatedUserByToken } from './auth/authService.ts';
 import { getRealDashboardStats } from './system/systemInfo.ts';
@@ -27,10 +28,12 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   app: FastifyInstance;
   port: number;
   host: string;
+  remoteAccess: CloudflareTunnelManager;
 }> {
   const port = options.port ?? Number(process.env.PORT || 3000);
   const host = options.host ?? (process.env.HOST || '0.0.0.0');
   const db = initDatabase(options.dbPath);
+  const remoteAccess = new CloudflareTunnelManager({ dataDir: getDataDir(), originPort: port });
 
   const app = Fastify({
     logger: false,
@@ -47,6 +50,7 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   // on Windows, where an open SQLite file cannot be removed during test cleanup
   // or application upgrades.
   app.addHook('onClose', async () => {
+    await remoteAccess.shutdown();
     closeDatabase(db);
   });
 
@@ -82,7 +86,7 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
     socket.on('close', () => wsClients.delete(socket));
   });
 
-  registerApiRoutes(app, db, () => port, wsHub);
+  registerApiRoutes(app, db, () => port, wsHub, remoteAccess);
 
   // Serve Vite in development, or dist/ static bundle in production
   if (!options.disableVite) {
@@ -136,5 +140,5 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
     }
   }
 
-  return { app, port, host };
+  return { app, port, host, remoteAccess };
 }
