@@ -108,6 +108,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
           if (Test-Path (Join-Path $nodeHome 'LICENSE')) { Copy-Item (Join-Path $nodeHome 'LICENSE') (Join-Path $licenseDir 'Node.js-LICENSE.txt') -Force }
 
+          # Bundle the Cloudflare Tunnel connector so remote access does not
+          # require the end user to install another program.
+          $cloudflaredVersion = '2026.12.0'
+          $cloudflaredUrl = "https://github.com/cloudflare/cloudflared/releases/download/$cloudflaredVersion/cloudflared-windows-amd64.exe"
+          $cloudflaredExe = Join-Path $runtime 'cloudflared.exe'
+          Invoke-WebRequest -Uri $cloudflaredUrl -OutFile $cloudflaredExe -TimeoutSec 300
+          $cloudflaredHash = (Get-FileHash -Path $cloudflaredExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedCloudflaredHash = 'd0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba'
+          if ($cloudflaredHash -ne $expectedCloudflaredHash) {
+            throw "La verificación SHA-256 de cloudflared $cloudflaredVersion falló: $cloudflaredHash"
+          }
+          & $cloudflaredExe --version
+          if ($LASTEXITCODE -ne 0) { throw 'cloudflared no pudo ejecutarse después de la descarga.' }
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/cloudflare/cloudflared/$cloudflaredVersion/LICENSE" -OutFile (Join-Path $licenseDir 'Cloudflare-cloudflared-APACHE-2.0-LICENSE.txt')
+
           # Bundle FFmpeg/FFprobe and the adjacent DLLs so thumbnails, metadata
           # extraction and transcoding work on Windows PCs without a system install.
           $ffmpegDir = '${{ steps.ffmpeg.outputs.ffmpeg_dir }}'
