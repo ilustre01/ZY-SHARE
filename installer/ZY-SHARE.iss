@@ -38,7 +38,7 @@ Name: "core"; Description: "Servidor ZY SHARE"; Types: standard; Flags: fixed
 [Tasks]
 Name: "mode_desktop"; Description: "Aplicación normal: iniciar automáticamente al iniciar sesión en Windows"; GroupDescription: "Modo de ejecución:"; Flags: exclusive checkedonce
 Name: "mode_service"; Description: "Servicio de Windows: iniciar automáticamente al arrancar el equipo"; GroupDescription: "Modo de ejecución:"; Flags: exclusive
-Name: "firewall"; Description: "Permitir conexiones desde dispositivos de redes privadas (TCP 8787)"; GroupDescription: "Red local:"; Flags: checkedonce
+Name: "firewall"; Description: "Permitir conexiones desde dispositivos de redes privadas (TCP 8787 y UDP 39876)"; GroupDescription: "Red local:"; Flags: checkedonce
 Name: "desktopicon"; Description: "Crear un acceso directo en el Escritorio"; GroupDescription: "Accesos directos:"; Flags: unchecked
 
 [Files]
@@ -75,7 +75,7 @@ Filename: "{sys}\cmd.exe"; Parameters: "/c start """" http://localhost:8787"; De
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\stop-zy-share.ps1"" -NoElevation"; Flags: runhidden waituntilterminated; RunOnceId: "StopZYShareBeforeUninstall"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows\remove-service.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveZYShareService"
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-NetFirewallRule -DisplayName 'ZY SHARE Media Server (TCP 8787)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"""; Flags: runhidden; RunOnceId: "RemoveZYShareFirewallRule"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-NetFirewallRule -DisplayName 'ZY SHARE Media Server (TCP 8787)','ZY SHARE LAN Discovery (UDP 39876)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"""; Flags: runhidden; RunOnceId: "RemoveZYShareFirewallRule"
 
 [Code]
 var
