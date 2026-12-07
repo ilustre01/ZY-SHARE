@@ -243,14 +243,7 @@ export class CloudflareTunnelManager {
     return this.start();
   }
 
-  async stop(): Promise<CloudflareTunnelStatus> {
-    const config = this.readConfig();
-    if (config) {
-      config.enabled = false;
-      config.updatedAt = new Date().toISOString();
-      fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
-    }
-
+  private async stopProcess(): Promise<void> {
     const child = this.child;
     this.stopping = true;
     this.connected = false;
@@ -265,10 +258,26 @@ export class CloudflareTunnelManager {
       });
     }
     if (this.child === child) this.child = null;
-    this.runtimeState = config ? 'stopped' : 'not-configured';
     this.startedAt = null;
     this.stopping = false;
+  }
+
+  async stop(): Promise<CloudflareTunnelStatus> {
+    const config = this.readConfig();
+    if (config) {
+      config.enabled = false;
+      config.updatedAt = new Date().toISOString();
+      fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
+    }
+    await this.stopProcess();
+    this.runtimeState = config ? 'stopped' : 'not-configured';
     return this.getStatus();
+  }
+
+  async shutdown(): Promise<void> {
+    const config = this.readConfig();
+    await this.stopProcess();
+    this.runtimeState = config?.enabled ? 'stopped' : 'not-configured';
   }
 
   async clearConfiguration(): Promise<CloudflareTunnelStatus> {
