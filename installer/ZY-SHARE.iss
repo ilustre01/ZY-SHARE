@@ -16,6 +16,12 @@ OutputBaseFilename=ZY-SHARE-Setup-{#AppVersion}-Windows-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\build\installer-assets\zy-share.ico
+WizardImageFile=..\build\installer-assets\zy-share-wizard.png
+WizardSmallImageFile=..\build\installer-assets\zy-share-icon.png
+WizardImageBackColor=clBlack
+WizardSmallImageBackColor=clBlack
+UninstallDisplayIcon={app}\zy-share.ico
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
@@ -46,6 +52,7 @@ Source: "..\build\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "..\windows\*.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion
 Source: "..\windows\ZYShareService.xml.template"; DestDir: "{app}\service"; Flags: ignoreversion
 Source: "..\build\service\ZYShareService.exe"; DestDir: "{app}\service"; Flags: ignoreversion
+Source: "..\build\installer-assets\zy-share.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{commonappdata}\ZY SHARE"; Flags: uninsneveruninstall
@@ -55,10 +62,10 @@ Name: "{commonappdata}\ZY SHARE\data\backups"; Flags: uninsneveruninstall
 Name: "{commonappdata}\ZY SHARE\data\thumbnails"; Flags: uninsneveruninstall
 
 [Icons]
-Name: "{group}\ZY SHARE - Panel web"; Filename: "{sys}\cmd.exe"; Parameters: "/c start """" http://localhost:8787"
-Name: "{group}\ZY SHARE - Control"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\windows\zy-share-tray.ps1"""; WorkingDir: "{app}"
-Name: "{group}\Desinstalar ZY SHARE"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\ZY SHARE - Panel web"; Filename: "{sys}\cmd.exe"; Parameters: "/c start """" http://localhost:8787"; Tasks: desktopicon
+Name: "{group}\ZY SHARE - Panel web"; Filename: "{sys}\cmd.exe"; IconFilename: "{app}\zy-share.ico"; Parameters: "/c start """" http://localhost:8787"
+Name: "{group}\ZY SHARE - Control"; IconFilename: "{app}\zy-share.ico"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\windows\zy-share-tray.ps1"""; WorkingDir: "{app}"
+Name: "{group}\Desinstalar ZY SHARE"; Filename: "{uninstallexe}"; IconFilename: "{app}\zy-share.ico"
+Name: "{autodesktop}\ZY SHARE - Panel web"; Filename: "{sys}\cmd.exe"; IconFilename: "{app}\zy-share.ico"; Parameters: "/c start """" http://localhost:8787"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ZY SHARE"; ValueData: """{sys}\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\windows\start-zy-share.ps1"""; Flags: uninsdeletevalue; Tasks: mode_desktop
@@ -83,6 +90,12 @@ var
 
 procedure InitializeWizard;
 begin
+  WizardForm.Caption := 'ZY SHARE | Instalación';
+  WizardForm.WelcomeLabel1.Caption := 'Bienvenido a ZY SHARE';
+  WizardForm.WelcomeLabel2.Caption := 'Tu espacio multimedia privado, listo para tu red local.' + #13#10 + 'Configura el modo de inicio y la carpeta multimedia para comenzar.';
+  WizardForm.FinishedHeadingLabel.Caption := 'ZY SHARE está listo';
+  WizardForm.FinishedLabel.Caption := 'La instalación terminó correctamente.' + #13#10 + 'Abre el panel desde el acceso directo o visita http://localhost:8787.';
+
   MediaRootPage := CreateInputDirPage(wpSelectTasks,
     'Carpeta multimedia',
     'Selecciona la carpeta raíz que ZY SHARE podrá explorar.',
