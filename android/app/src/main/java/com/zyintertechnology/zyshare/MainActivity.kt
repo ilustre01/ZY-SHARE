@@ -192,7 +192,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(22), dp(24), dp(22), dp(30))
         }
-        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(content, FrameLayout.LayoutParams(-1, -2))
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -299,7 +299,7 @@ class MainActivity : Activity() {
             setTextColor(0xFF64CBFF.toInt())
         }
         statusPanel.addView(statusHeading, matchWrap())
-        status = TextView(this).apply {
+        this@MainActivity.status = TextView(this@MainActivity).apply {
             text = "Listo para encontrar tu servidor. La búsqueda local se realiza primero y no requiere acceso a Internet."
             textSize = 12.5f
             setTextColor(0xFFCBD6E9.toInt())
