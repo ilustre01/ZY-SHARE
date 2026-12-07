@@ -121,8 +121,8 @@ jobs:
             $writer.Write([UInt16]$sizes.Count)
             $offset = 6 + (16 * $sizes.Count)
             for ($i = 0; $i -lt $sizes.Count; $i++) {
-              $dimension = [byte]$sizes[$i]
-              if ($sizes[$i] -eq 256) { $dimension = [byte]0 }
+              $dimension = [byte]0
+              if ($sizes[$i] -ne 256) { $dimension = [byte]$sizes[$i] }
               $writer.Write($dimension)
               $writer.Write($dimension)
               $writer.Write([byte]0)
