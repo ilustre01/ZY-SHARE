@@ -418,12 +418,22 @@ function findSeriesFolder(filePath: string, sourceRoot: string, seriesTitle: str
     current = path.dirname(current);
   }
 
+  const normalizedTitle = seriesTitle.trim().toLocaleLowerCase();
   const exact = ancestors.find((candidate) =>
-    path.basename(candidate).trim().toLocaleLowerCase() === seriesTitle.trim().toLocaleLowerCase()
+    path.basename(candidate).trim().toLocaleLowerCase() === normalizedTitle
   );
   if (exact) return exact;
   // Common layout: Library/Series/Season 01/Episode.mkv.
   return ancestors.length > 1 ? ancestors[1] : (ancestors[0] || root);
+}
+
+function sidecarNeedsConversion(sourcePath: string, outputPath: string): boolean {
+  if (!fs.existsSync(outputPath)) return true;
+  try {
+    return fs.statSync(sourcePath).mtimeMs > fs.statSync(outputPath).mtimeMs;
+  } catch {
+    return true;
+  }
 }
 
 export async function waitForProbeQueue(): Promise<void> {
@@ -505,11 +515,23 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             seriesPosterName.startsWith('auto_') ||
             seriesPosterName.startsWith('media_') ||
             seriesPosterName.startsWith('series_');
-          if (!episode.series_poster_path || seriesPosterIsAutomatic) {
-            const sidecar = findSidecarArtwork(seriesFolder, 'series');
-            const output = path.join(thumbnailsDir, 'auto_series_' + episode.series_id + '.jpg');
-            const artwork = sidecar ? await generatePosterFromImage(sidecar, output) : '';
-            const fallback = artwork || thumbPath;
+          const seriesSidecar = findSidecarArtwork(seriesFolder, 'series');
+          const seriesOutput = path.join(thumbnailsDir, 'auto_series_' + episode.series_id + '.jpg');
+          const refreshSeriesPoster = !episode.series_poster_path ||
+            (seriesPosterIsAutomatic && Boolean(seriesSidecar) &&
+              (!seriesPosterName.startsWith('auto_series_') ||
+                !episode.series_poster_path || !fs.existsSync(episode.series_poster_path) ||
+                sidecarNeedsConversion(seriesSidecar!, seriesOutput)));
+
+          if (refreshSeriesPoster) {
+            const artwork = seriesSidecar
+              ? (sidecarNeedsConversion(seriesSidecar, seriesOutput)
+                ? await generatePosterFromImage(seriesSidecar, seriesOutput)
+                : seriesOutput)
+              : '';
+            // Use one stable first-episode frame only when no artwork or poster
+            // has ever been recorded. Never replace it with every scanned episode.
+            const fallback = artwork || (!episode.series_poster_path ? thumbPath : '');
             if (fallback) {
               db.prepare(
                 "UPDATE Series SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%' OR poster_path LIKE 'media_%' OR poster_path LIKE 'series_%')"
@@ -522,12 +544,22 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             seasonPosterName.startsWith('auto_') ||
             seasonPosterName.startsWith('media_') ||
             seasonPosterName.startsWith('season_');
-          if (!episode.season_poster_path || seasonPosterIsAutomatic) {
-            const seasonFolder = path.dirname(job.filePath);
-            const sidecar = findSidecarArtwork(seasonFolder, 'season');
-            const output = path.join(thumbnailsDir, 'auto_season_' + episode.season_id + '.jpg');
-            const artwork = sidecar ? await generatePosterFromImage(sidecar, output) : '';
-            const fallback = artwork || thumbPath;
+          const seasonFolder = path.dirname(job.filePath);
+          const seasonSidecar = findSidecarArtwork(seasonFolder, 'season');
+          const seasonOutput = path.join(thumbnailsDir, 'auto_season_' + episode.season_id + '.jpg');
+          const refreshSeasonPoster = !episode.season_poster_path ||
+            (seasonPosterIsAutomatic && Boolean(seasonSidecar) &&
+              (!seasonPosterName.startsWith('auto_season_') ||
+                !episode.season_poster_path || !fs.existsSync(episode.season_poster_path) ||
+                sidecarNeedsConversion(seasonSidecar!, seasonOutput)));
+
+          if (refreshSeasonPoster) {
+            const artwork = seasonSidecar
+              ? (sidecarNeedsConversion(seasonSidecar, seasonOutput)
+                ? await generatePosterFromImage(seasonSidecar, seasonOutput)
+                : seasonOutput)
+              : '';
+            const fallback = artwork || (!episode.season_poster_path ? thumbPath : '');
             if (fallback) {
               db.prepare(
                 "UPDATE Seasons SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%' OR poster_path LIKE 'media_%' OR poster_path LIKE 'season_%')"
