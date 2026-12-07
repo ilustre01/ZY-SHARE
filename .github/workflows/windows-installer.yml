@@ -80,6 +80,70 @@ jobs:
           & $ffmpeg.FullName -version
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg no pudo ejecutarse en el runner.' }
 
+      - name: Prepare premium ZY SHARE installer artwork
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ffmpeg = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
+          $logo = Join-Path $PWD 'android\app\src\main\res\drawable-nodpi\zy_share_logo.webp'
+          $brandDir = Join-Path $PWD 'build\installer-assets'
+          New-Item -ItemType Directory -Force -Path $brandDir | Out-Null
+          if (-not (Test-Path $logo)) { throw "No se encontró el logo oficial de ZY SHARE: $logo" }
+
+          # Reutiliza exactamente el recurso WebP incluido en la APK Android.
+          $iconPng = Join-Path $brandDir 'zy-share-icon.png'
+          & $ffmpeg -hide_banner -loglevel error -y -i $logo -vf 'scale=256:256:flags=lanczos,setsar=1,format=rgba' -frames:v 1 $iconPng
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iconPng)) { throw 'No se pudo generar el icono PNG de ZY SHARE.' }
+
+          # Crea una composición vertical con fondo nocturno y acentos luminosos.
+          $wizardPng = Join-Path $brandDir 'zy-share-wizard.png'
+          $filter = '[0:v]drawbox=x=18:y=18:w=564:h=1110:color=0x16C8FA@0.42:t=2,drawbox=x=34:y=34:w=532:h=1078:color=0x873EFF@0.26:t=2,drawbox=x=90:y=118:w=420:h=3:color=0x16DDF2@0.85:t=fill[bg];[1:v]scale=480:480:flags=lanczos,setsar=1[logo];[bg][logo]overlay=(W-w)/2:260:format=auto,drawbox=x=100:y=850:w=400:h=2:color=0x16DDF2@0.82:t=fill,drawbox=x=170:y=890:w=260:h=2:color=0x873EFF@0.8:t=fill,format=rgb24[out]'
+          & $ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'color=c=#050A18:s=600x1146:d=1' -i $logo -filter_complex $filter -map '[out]' -frames:v 1 $wizardPng
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $wizardPng)) { throw 'No se pudo generar la imagen de bienvenida premium.' }
+
+          # Construye un ICO real con resoluciones optimizadas para Windows.
+          $sizes = @(16, 24, 32, 48, 64, 128, 256)
+          $frames = @()
+          foreach ($size in $sizes) {
+            $framePath = Join-Path $brandDir ("icon-{0}.png" -f $size)
+            $scaleFilter = 'scale=' + $size + ':' + $size + ':flags=lanczos,setsar=1,format=rgba'
+            & $ffmpeg -hide_banner -loglevel error -y -i $logo -vf $scaleFilter -frames:v 1 $framePath
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $framePath)) { throw "No se pudo crear el icono de $size x $size." }
+            $frames += ,([System.IO.File]::ReadAllBytes($framePath))
+          }
+
+          $icoPath = Join-Path $brandDir 'zy-share.ico'
+          $stream = [System.IO.MemoryStream]::new()
+          $writer = [System.IO.BinaryWriter]::new($stream)
+          try {
+            $writer.Write([UInt16]0)
+            $writer.Write([UInt16]1)
+            $writer.Write([UInt16]$sizes.Count)
+            $offset = 6 + (16 * $sizes.Count)
+            for ($i = 0; $i -lt $sizes.Count; $i++) {
+              $dimension = [byte]$sizes[$i]
+              if ($sizes[$i] -eq 256) { $dimension = [byte]0 }
+              $writer.Write($dimension)
+              $writer.Write($dimension)
+              $writer.Write([byte]0)
+              $writer.Write([byte]0)
+              $writer.Write([UInt16]1)
+              $writer.Write([UInt16]32)
+              $writer.Write([UInt32]$frames[$i].Length)
+              $writer.Write([UInt32]$offset)
+              $offset += $frames[$i].Length
+            }
+            foreach ($frame in $frames) { $writer.Write($frame) }
+            $writer.Flush()
+            [System.IO.File]::WriteAllBytes($icoPath, $stream.ToArray())
+          } finally {
+            $writer.Dispose()
+            $stream.Dispose()
+          }
+
+          if ((Get-Item $icoPath).Length -lt 1000) { throw 'El archivo ICO generado no parece válido.' }
+          Write-Host "Recursos premium creados: $iconPng, $wizardPng, $icoPath"
+
       - name: Run automated tests
         run: npm test
 
