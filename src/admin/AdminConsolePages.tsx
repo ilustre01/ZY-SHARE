@@ -21,6 +21,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { apiFetch, getStreamTicket } from '../services/api';
+import { RemoteAccessPanel } from './RemoteAccessPanel';
 import type { DashboardStats, LibraryRecord, LibrarySourceRecord, ZyUser } from '../types/zy';
 import { formatBytes, formatUptime } from '../utils/formatters';
 
@@ -34,6 +35,7 @@ interface AdminConsoleProps {
     | 'sessions'
     | 'transcoding'
     | 'network'
+    | 'remoteAccess'
     | 'storage'
     | 'security'
     | 'backups'
@@ -1386,6 +1388,8 @@ export function AdminConsolePage({
           </div>
         </div>
       )}
+
+      {section === 'remoteAccess' && isAdmin && <RemoteAccessPanel />}
 
       {/* ==================== NETWORK ==================== */}
       {section === 'network' && stats && (
