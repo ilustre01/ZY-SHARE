@@ -593,7 +593,7 @@ export function CatalogPage({
               <button
                 type="button"
                 onClick={() => onPlayMedia(mv.media_file_id, filteredMovies.map((movie) => ({ id: movie.media_file_id, title: movie.title, thumbnail_path: movie.thumbnail_path, media_type: 'movie' })))}
-                className="group relative aspect-video bg-slate-900 overflow-hidden flex items-center justify-center"
+                className="group relative aspect-[2/3] bg-slate-900 overflow-hidden flex items-center justify-center"
               >
                 {mv.thumbnail_path ? (
                   <img
