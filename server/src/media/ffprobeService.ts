@@ -52,6 +52,38 @@ export function findSidecarArtwork(folderPath: string, kind: SidecarArtworkKind)
   return null;
 }
 
+export function findMovieArtworkForFile(filePath: string): string | null {
+  const folderPath = path.dirname(filePath);
+  const stem = path.basename(filePath, path.extname(filePath)).trim().toLocaleLowerCase();
+  const extensions = ['.jpg', '.jpeg', '.png', '.webp'];
+  try {
+    const files = fs.readdirSync(folderPath, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .reduce((map, entry) => {
+        map.set(entry.name.toLowerCase(), path.join(folderPath, entry.name));
+        return map;
+      }, new Map<string, string>());
+
+    const associatedStems = [
+      stem + '-poster',
+      stem + '_poster',
+      stem + ' (poster)',
+      stem + '-cover',
+      stem + '_cover',
+      stem,
+    ];
+    for (const associatedStem of associatedStems) {
+      for (const extension of extensions) {
+        const candidate = files.get(associatedStem + extension);
+        if (candidate) return candidate;
+      }
+    }
+  } catch {
+    // A folder without read permission simply falls back to generic sidecars.
+  }
+  return findSidecarArtwork(folderPath, 'movie');
+}
+
 export async function generatePosterFromImage(sourcePath: string, outputPath: string): Promise<string> {
   const caps = await detectFfmpegCapabilities();
   if (!caps.ffmpegAvailable || !fs.existsSync(sourcePath)) return '';
@@ -231,10 +263,9 @@ export async function generateThumbnailForMedia(
   const outPath = path.join(thumbsDir, `media_${mediaId}.jpg`);
 
   if (mediaType === 'movie' || mediaType === 'episode') {
-    const artwork = findSidecarArtwork(
-      path.dirname(filePath),
-      mediaType === 'movie' ? 'movie' : 'season'
-    );
+    const artwork = mediaType === 'movie'
+      ? findMovieArtworkForFile(filePath)
+      : findSidecarArtwork(path.dirname(filePath), 'season');
     if (artwork) {
       // Keep a separate, recognisable file name for auto artwork. Manual
       // poster uploads use "poster_*" and must never be replaced by rescans.
