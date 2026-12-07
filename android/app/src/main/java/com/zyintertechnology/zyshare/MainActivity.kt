@@ -1,21 +1,31 @@
 package com.zyintertechnology.zyshare
 
 import android.app.Activity
-import android.os.Bundle
+import android.animation.ValueAnimator
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.wifi.WifiManager
-import android.view.ViewGroup
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.WebResourceRequest
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Toast
+import android.widget.TextView
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -31,10 +41,16 @@ class MainActivity : Activity() {
     companion object {
         private const val DISCOVERY_PORT = 39876
         private const val DISCOVERY_SERVICE = "ZY_SHARE_DISCOVERY_V1"
+        private const val INTRO_DURATION_MS = 2450L
+        private const val COLOR_BACKGROUND = 0xFF060B1B.toInt()
+        private const val COLOR_TEXT = 0xFFF4F7FF.toInt()
+        private const val COLOR_MUTED = 0xFF9EABC5.toInt()
+        private const val COLOR_CYAN = 0xFF00D5FF.toInt()
     }
 
     private val prefs by lazy { getSharedPreferences("zy_share_connection", MODE_PRIVATE) }
     private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
     private var localInput: EditText? = null
     private var remoteInput: EditText? = null
@@ -42,95 +58,348 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showConnectionScreen()
+        window.statusBarColor = COLOR_BACKGROUND
+        window.navigationBarColor = COLOR_BACKGROUND
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        showCinematicIntro()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedBackground(
+        colors: IntArray,
+        radiusDp: Int = 22,
+        strokeColor: Int = 0x3349BFFF,
+        strokeDp: Int = 1
+    ) = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setStroke(dp(strokeDp), strokeColor)
+    }
+
+    private fun showCinematicIntro() {
+        webView = null
+        val root = FrameLayout(this).apply {
+            background = roundedBackground(
+                intArrayOf(0xFF050918.toInt(), 0xFF0A1532.toInt(), 0xFF090B22.toInt()),
+                radiusDp = 0,
+                strokeColor = Color.TRANSPARENT
+            )
+        }
+        val glow = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0x332C79FF, 0x2200D9FF, 0x00101435)
+            ).apply { shape = GradientDrawable.OVAL }
+            alpha = 0.25f
+        }
+        root.addView(glow, FrameLayout.LayoutParams(dp(330), dp(330), Gravity.CENTER))
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(28), dp(24), dp(34))
+        }
+        val brand = TextView(this).apply {
+            text = "ZY INTERTECHNOLOGY  •  MEDIA PLATFORM"
+            textSize = 10.5f
+            letterSpacing = 0.19f
+            setTextColor(0xFF6CCEFF.toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            alpha = 0f
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.zy_share_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            alpha = 0f
+            scaleX = 0.78f
+            scaleY = 0.78f
+            rotation = -2.5f
+            elevation = dp(14).toFloat()
+            contentDescription = "Logotipo de ZY SHARE"
+        }
+        val headline = TextView(this).apply {
+            text = "TU UNIVERSO MULTIMEDIA"
+            textSize = 15f
+            letterSpacing = 0.12f
+            setTextColor(COLOR_TEXT)
+            typeface = Typeface.create("sans-serif-bold", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            alpha = 0f
+        }
+        val caption = TextView(this).apply {
+            text = "Conectando tus dispositivos. Simplificando tu entretenimiento."
+            textSize = 12f
+            setTextColor(COLOR_MUTED)
+            gravity = Gravity.CENTER
+            alpha = 0f
+        }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(COLOR_CYAN)
+            progressBackgroundTintList = ColorStateList.valueOf(0x334B648C)
+            alpha = 0f
+        }
+        content.addView(brand, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(space(22))
+        content.addView(logo, LinearLayout.LayoutParams(dp(286), dp(286)))
+        content.addView(space(20))
+        content.addView(headline, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(space(8))
+        content.addView(caption, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(space(28))
+        content.addView(progress, LinearLayout.LayoutParams(dp(164), dp(3)))
+        root.addView(content, FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+
+        brand.animate().alpha(1f).setDuration(650).setInterpolator(DecelerateInterpolator()).start()
+        logo.animate().alpha(1f).scaleX(1f).scaleY(1f).rotation(0f)
+            .setDuration(850).setInterpolator(DecelerateInterpolator()).setStartDelay(120).start()
+        headline.animate().alpha(1f).setDuration(650).setStartDelay(430).start()
+        caption.animate().alpha(1f).setDuration(650).setStartDelay(560).start()
+        progress.animate().alpha(1f).setDuration(500).setStartDelay(700).start()
+        ValueAnimator.ofInt(0, 100).apply {
+            duration = INTRO_DURATION_MS - 250
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { progress.progress = it.animatedValue as Int }
+            start()
+        }
+
+        mainHandler.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            root.animate().alpha(0f).setDuration(320).withEndAction {
+                if (!isFinishing && !isDestroyed) showConnectionScreen()
+            }.start()
+        }, INTRO_DURATION_MS)
+    }
+
+    private fun space(heightDp: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(heightDp))
     }
 
     private fun showConnectionScreen() {
         webView = null
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad * 2, pad, pad)
-            setBackgroundColor(Color.rgb(12, 20, 35))
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(COLOR_BACKGROUND)
+            setPadding(0, 0, 0, dp(20))
         }
-        val scroll = ScrollView(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(24), dp(22), dp(30))
         }
-        val title = TextView(this).apply {
+        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBackground(
+                intArrayOf(0xFF14233F.toInt(), 0xFF0D1730.toInt()),
+                radiusDp = 28,
+                strokeColor = 0x5542AFFF
+            )
+            setPadding(dp(20), dp(20), dp(20), dp(22))
+            elevation = dp(5).toFloat()
+        }
+        val appIcon = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "ZY SHARE"
+        }
+        hero.addView(appIcon, LinearLayout.LayoutParams(dp(86), dp(86)))
+        val heroTitle = TextView(this).apply {
             text = "ZY SHARE"
-            textSize = 30f
+            textSize = 27f
+            letterSpacing = 0.08f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
-        val subtitle = TextView(this).apply {
-            text = "Conéctate a tu biblioteca multimedia"
-            textSize = 15f
-            setTextColor(Color.LTGRAY)
+        hero.addView(heroTitle, matchWrap())
+        val heroSubtitle = TextView(this).apply {
+            text = "TU BIBLIOTECA MULTIMEDIA, EN UN SOLO LUGAR"
+            textSize = 10f
+            letterSpacing = 0.10f
+            setTextColor(0xFF9BB9E8.toInt())
             gravity = Gravity.CENTER
         }
-        content.addView(title, matchWrap())
-        content.addView(subtitle, matchWrap())
-        content.addView(label("Dirección Wi-Fi local (opcional)"))
-        localInput = field(prefs.getString("local_url", "") ?: "", "Se detecta automáticamente; IP manual de respaldo")
-        content.addView(localInput, matchWrap())
-        content.addView(label("Dirección de Internet (dominio o IP pública)"))
-        remoteInput = field(prefs.getString("remote_url", "") ?: "", "Ejemplo: https://zyshare.midominio.com")
-        content.addView(remoteInput, matchWrap())
-        status = TextView(this).apply {
-            text = "En Wi-Fi, la aplicación buscará automáticamente el servidor ZY SHARE. La IP manual queda como respaldo."
-            textSize = 13f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, pad, 0, pad)
+        hero.addView(heroSubtitle, matchWrap())
+        content.addView(hero, LinearLayout.LayoutParams(-1, -2))
+        content.addView(space(26))
+
+        val sectionTitle = TextView(this).apply {
+            text = "Conecta con tu mundo"
+            textSize = 22f
+            typeface = Typeface.create("sans-serif-bold", Typeface.BOLD)
+            setTextColor(COLOR_TEXT)
+            gravity = Gravity.CENTER
         }
-        content.addView(status, matchWrap())
-        content.addView(actionButton("Detectar y conectar por Wi-Fi local") {
+        content.addView(sectionTitle, matchWrap())
+        val sectionSubtitle = TextView(this).apply {
+            text = "Accede al servidor ZY SHARE de tu casa o desde Internet."
+            textSize = 13f
+            setTextColor(COLOR_MUTED)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, dp(20))
+        }
+        content.addView(sectionSubtitle, matchWrap())
+
+        val connectionPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBackground(
+                intArrayOf(0xFF101A30.toInt(), 0xFF0D162A.toInt()),
+                radiusDp = 23,
+                strokeColor = 0x332B91E9
+            )
+            setPadding(dp(17), dp(17), dp(17), dp(18))
+        }
+        val panelTitle = TextView(this).apply {
+            text = "DIRECCIÓN DEL SERVIDOR"
+            textSize = 10.5f
+            letterSpacing = 0.15f
+            typeface = Typeface.create("sans-serif-bold", Typeface.BOLD)
+            setTextColor(0xFF7CCEFF.toInt())
+            setPadding(0, 0, 0, dp(9))
+        }
+        connectionPanel.addView(panelTitle, matchWrap())
+        connectionPanel.addView(label("Wi-Fi local  ·  opcional"))
+        localInput = field(
+            prefs.getString("local_url", "") ?: "",
+            "Se detecta automáticamente; IP manual de respaldo"
+        )
+        connectionPanel.addView(localInput, matchWrap())
+        connectionPanel.addView(space(12))
+        connectionPanel.addView(label("Internet  ·  dominio o IP pública"))
+        remoteInput = field(
+            prefs.getString("remote_url", "") ?: "",
+            "https://tu-dominio.com"
+        )
+        connectionPanel.addView(remoteInput, matchWrap())
+        content.addView(connectionPanel, LinearLayout.LayoutParams(-1, -2))
+        content.addView(space(18))
+
+        val statusPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBackground(
+                intArrayOf(0xFF101D34.toInt(), 0xFF10192D.toInt()),
+                radiusDp = 18,
+                strokeColor = 0x334A83B8
+            )
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+        }
+        val statusHeading = TextView(this).apply {
+            text = "ESTADO DE CONEXIÓN"
+            textSize = 9.5f
+            letterSpacing = 0.16f
+            typeface = Typeface.create("sans-serif-bold", Typeface.BOLD)
+            setTextColor(0xFF64CBFF.toInt())
+        }
+        statusPanel.addView(statusHeading, matchWrap())
+        status = TextView(this).apply {
+            text = "Listo para encontrar tu servidor. La búsqueda local se realiza primero y no requiere acceso a Internet."
+            textSize = 12.5f
+            setTextColor(0xFFCBD6E9.toInt())
+            setPadding(0, dp(6), 0, 0)
+            lineSpacingExtra = dp(2).toFloat()
+        }
+        statusPanel.addView(status, matchWrap())
+        content.addView(statusPanel, LinearLayout.LayoutParams(-1, -2))
+        content.addView(space(17))
+
+        content.addView(actionButton("Buscar servidor en Wi-Fi local", ButtonStyle.PRIMARY) {
             connectLocalWithDiscovery(useRemoteFallback = false)
-        })
-        content.addView(actionButton("Conectar por Internet") {
-            connect(remoteInput?.text?.toString().orEmpty())
-        })
-        content.addView(actionButton("Conexión automática (Wi-Fi y luego Internet)") {
+        }, matchWrap())
+        content.addView(space(10))
+        content.addView(actionButton("Conexión inteligente  ·  Wi-Fi primero", ButtonStyle.SECONDARY) {
             connectLocalWithDiscovery(useRemoteFallback = true)
-        })
-        content.addView(actionButton("Volver a conectar") {
+        }, matchWrap())
+        content.addView(space(10))
+        content.addView(actionButton("Conectar por Internet", ButtonStyle.OUTLINE) {
+            connect(remoteInput?.text?.toString().orEmpty())
+        }, matchWrap())
+        content.addView(space(10))
+        content.addView(actionButton("Volver a conectar", ButtonStyle.GHOST) {
             val last = prefs.getString("last_url", "") ?: ""
             if (last.isNotBlank()) connect(last) else setStatus("Todavía no hay una conexión guardada.")
-        })
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        }, matchWrap())
+
+        val footer = TextView(this).apply {
+            text = "LOCAL-FIRST  •  CONEXIÓN SEGURA  •  TU CONTENIDO"
+            textSize = 9f
+            letterSpacing = 0.12f
+            setTextColor(0xFF647895.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(23), 0, 0)
+        }
+        content.addView(footer, matchWrap())
+        setContentView(scroll)
     }
+
+    private enum class ButtonStyle { PRIMARY, SECONDARY, OUTLINE, GHOST }
+
+    private fun matchWrap() = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
 
     private fun label(value: String) = TextView(this).apply {
         text = value
-        textSize = 14f
-        setTextColor(Color.WHITE)
-        setPadding(0, 22, 0, 6)
+        textSize = 12f
+        setTextColor(0xFFBCCAE0.toInt())
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setPadding(dp(2), dp(2), 0, dp(7))
     }
 
     private fun field(value: String, hintText: String) = EditText(this).apply {
         setText(value)
         hint = hintText
-        textSize = 15f
+        textSize = 13f
         setSingleLine(true)
         setTextColor(Color.WHITE)
-        setHintTextColor(Color.GRAY)
-        setPadding(18, 12, 18, 12)
-        setBackgroundColor(Color.rgb(35, 47, 65))
+        setHintTextColor(0xFF72829F.toInt())
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        setPadding(dp(15), dp(13), dp(15), dp(13))
+        minHeight = dp(52)
+        background = roundedBackground(
+            intArrayOf(0xFF1A2943.toInt(), 0xFF17243C.toInt()),
+            radiusDp = 14,
+            strokeColor = 0x444F83B7
+        )
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        isSingleLine = true
     }
 
-    private fun actionButton(value: String, action: () -> Unit) = Button(this).apply {
+    private fun actionButton(value: String, style: ButtonStyle, action: () -> Unit) = TextView(this).apply {
         text = value
-        isAllCaps = false
-        setOnClickListener { action() }
-        layoutParams = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = 12
+        textSize = 13.5f
+        typeface = Typeface.create("sans-serif-semibold", Typeface.BOLD)
+        gravity = Gravity.CENTER
+        minHeight = dp(54)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        isClickable = true
+        isFocusable = true
+        when (style) {
+            ButtonStyle.PRIMARY -> {
+                setTextColor(0xFF041327.toInt())
+                background = roundedBackground(intArrayOf(0xFF61E6FF.toInt(), 0xFF299BFF.toInt()), 16, 0xFF65DFFF.toInt())
+                elevation = dp(4).toFloat()
+            }
+            ButtonStyle.SECONDARY -> {
+                setTextColor(Color.WHITE)
+                background = roundedBackground(intArrayOf(0xFF1C3761.toInt(), 0xFF153158.toInt()), 16, 0x553B9CFF)
+            }
+            ButtonStyle.OUTLINE -> {
+                setTextColor(0xFFB9D7FF.toInt())
+                background = roundedBackground(intArrayOf(0xFF101B31.toInt(), 0xFF101B31.toInt()), 16, 0x884B9EE8.toInt())
+            }
+            ButtonStyle.GHOST -> {
+                setTextColor(0xFF9EABC5.toInt())
+                background = roundedBackground(intArrayOf(0xFF111A2D.toInt(), 0xFF111A2D.toInt()), 16, 0x334A658C)
+            }
         }
+        setOnClickListener { action() }
     }
-
-    private fun matchWrap() = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
 
     private fun normalize(raw: String): String? {
         val value = raw.trim().trimEnd('/')
@@ -159,10 +428,7 @@ class MainActivity : Activity() {
         tryCandidates(listOf(base))
     }
 
-    /**
-     * Searches the current Wi-Fi broadcast domain first, then tries the
-     * manually saved LAN URL. The Internet URL is only tried when requested.
-     */
+    /** Local discovery is always attempted before a saved Internet address. */
     private fun connectLocalWithDiscovery(useRemoteFallback: Boolean) {
         saveAddresses()
         val manualLocal = normalize(localInput?.text?.toString().orEmpty())
@@ -196,10 +462,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Broadcasts a nonce-based UDP request. The server answers directly to
-     * this device, allowing us to use the sender's LAN IP without guessing it.
-     */
+    /** UDP discovery uses a nonce; the response identifies only the local server and HTTP port. */
     private fun discoverLocalServer(): String? {
         val nonce = UUID.randomUUID().toString().replace("-", "")
         val request = JSONObject()
@@ -212,18 +475,16 @@ class MainActivity : Activity() {
             DatagramSocket().use { socket ->
                 socket.broadcast = true
                 socket.soTimeout = 400
-
                 val targets = getWifiBroadcastAddresses()
                 repeat(3) {
                     targets.forEach { target ->
                         try {
                             socket.send(DatagramPacket(request, request.size, target, DISCOVERY_PORT))
                         } catch (_: Exception) {
-                            // One broadcast route can be unavailable while another works.
+                            // A second broadcast route may still work.
                         }
                     }
                 }
-
                 val deadline = System.currentTimeMillis() + 3500
                 while (System.currentTimeMillis() < deadline) {
                     val buffer = ByteArray(2048)
@@ -233,20 +494,15 @@ class MainActivity : Activity() {
                     } catch (_: SocketTimeoutException) {
                         continue
                     }
-
                     if (response.port != DISCOVERY_PORT) continue
                     val source = response.address
                     if (!source.isSiteLocalAddress && !source.isLinkLocalAddress) continue
-
                     try {
-                        val payload = JSONObject(
-                            String(response.data, response.offset, response.length, Charsets.UTF_8)
-                        )
+                        val payload = JSONObject(String(response.data, response.offset, response.length, Charsets.UTF_8))
                         if (payload.optString("service") != DISCOVERY_SERVICE) continue
                         if (payload.optString("nonce") != nonce) continue
                         val httpPort = payload.optInt("httpPort", -1)
                         if (httpPort !in 1..65535) continue
-
                         val host = source.hostAddress ?: continue
                         return "http://$host:$httpPort"
                     } catch (_: Exception) {
@@ -255,15 +511,9 @@ class MainActivity : Activity() {
                 }
             }
             null
-        } catch (_: Exception) {
-            null
-        }
+        } catch (_: Exception) { null }
     }
 
-    /**
-     * Uses the Wi-Fi DHCP subnet's directed broadcast plus the IPv4 limited
-     * broadcast as a fallback for routers with different broadcast handling.
-     */
     @Suppress("DEPRECATION")
     private fun getWifiBroadcastAddresses(): List<InetAddress> {
         val addresses = LinkedHashMap<String, InetAddress>()
@@ -271,7 +521,6 @@ class MainActivity : Activity() {
             val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
             val dhcp = wifi?.dhcpInfo
             if (dhcp != null && dhcp.ipAddress != 0 && dhcp.netmask != 0) {
-                // Android stores DHCP IPv4 integers in little-endian byte order.
                 val broadcast = dhcp.ipAddress or dhcp.netmask.inv()
                 val bytes = byteArrayOf(
                     (broadcast and 0xff).toByte(),
@@ -283,15 +532,12 @@ class MainActivity : Activity() {
                 address.hostAddress?.let { addresses[it] = address }
             }
         } catch (_: Exception) {
-            // The limited broadcast below still provides a discovery attempt.
+            // The limited broadcast remains available as a fallback.
         }
-
         try {
             val limitedBroadcast = InetAddress.getByName("255.255.255.255")
             addresses[limitedBroadcast.hostAddress ?: "255.255.255.255"] = limitedBroadcast
-        } catch (_: Exception) {
-            // This literal IPv4 address should always resolve locally.
-        }
+        } catch (_: Exception) { }
         return addresses.values.toList()
     }
 
@@ -327,7 +573,7 @@ class MainActivity : Activity() {
                 val code = try { conn.responseCode } finally { conn.disconnect() }
                 if (code in 200..299) return base
             } catch (_: Exception) {
-                // Try the next discovered or configured address.
+                // Continue with the next candidate.
             }
         }
         return null
@@ -335,26 +581,47 @@ class MainActivity : Activity() {
 
     private fun setStatus(message: String) {
         status?.text = message
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun openServer(base: String) {
-        val view = WebView(this)
+        val container = FrameLayout(this).apply { setBackgroundColor(COLOR_BACKGROUND) }
+        val view = WebView(this).apply { setBackgroundColor(COLOR_BACKGROUND) }
         webView = view
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(COLOR_CYAN)
+            progressBackgroundTintList = ColorStateList.valueOf(0x223C5B84)
+            visibility = View.VISIBLE
+        }
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
         view.settings.mediaPlaybackRequiresUserGesture = false
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
         view.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        view.webChromeClient = WebChromeClient()
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(v: WebView, newProgress: Int) {
+                progress.progress = newProgress
+                progress.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
+            }
+        }
         view.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                progress.progress = 8
+                progress.visibility = View.VISIBLE
+            }
+            override fun onPageFinished(v: WebView, url: String) {
+                progress.visibility = View.GONE
+            }
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                 val scheme = request.url.scheme ?: return true
                 return scheme != "http" && scheme != "https"
             }
         }
-        setContentView(view)
+        container.addView(view, FrameLayout.LayoutParams(-1, -1))
+        container.addView(progress, FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP))
+        setContentView(container)
         view.loadUrl(base)
     }
 
@@ -367,6 +634,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         webView?.destroy()
         executor.shutdownNow()
         super.onDestroy()
