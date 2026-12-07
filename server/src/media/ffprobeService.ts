@@ -6,6 +6,72 @@ import { getThumbnailsDir } from '../database/db.ts';
 
 const execFileAsync = promisify(execFile);
 
+export type SidecarArtworkKind = 'movie' | 'series' | 'season';
+
+const SIDECAR_ARTWORK_NAMES: Record<SidecarArtworkKind, string[]> = {
+  movie: [
+    'poster.jpg', 'poster.jpeg', 'poster.png', 'poster.webp',
+    'cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp',
+    'folder.jpg', 'folder.jpeg', 'folder.png', 'folder.webp',
+    'movie.jpg', 'movie.png',
+  ],
+  series: [
+    'poster.jpg', 'poster.jpeg', 'poster.png', 'poster.webp',
+    'folder.jpg', 'folder.jpeg', 'folder.png', 'folder.webp',
+    'cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp',
+    'series.jpg', 'series.png', 'show.jpg', 'show.png',
+    'fanart.jpg', 'fanart.png',
+  ],
+  season: [
+    'season.jpg', 'season.jpeg', 'season.png', 'season.webp',
+    'poster.jpg', 'poster.jpeg', 'poster.png', 'poster.webp',
+    'folder.jpg', 'folder.jpeg', 'folder.png', 'folder.webp',
+    'cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp',
+  ],
+};
+
+export function findSidecarArtwork(folderPath: string, kind: SidecarArtworkKind): string | null {
+  try {
+    const files = fs.readdirSync(folderPath, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .reduce((map, entry) => {
+        map.set(entry.name.toLowerCase(), path.join(folderPath, entry.name));
+        return map;
+      }, new Map<string, string>());
+
+    for (const name of SIDECAR_ARTWORK_NAMES[kind]) {
+      const candidate = files.get(name);
+      if (!candidate) continue;
+      const ext = path.extname(candidate).toLowerCase();
+      if (!['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) continue;
+      return candidate;
+    }
+  } catch {
+    // An unreadable artwork folder must not stop a media scan.
+  }
+  return null;
+}
+
+export async function generatePosterFromImage(sourcePath: string, outputPath: string): Promise<string> {
+  const caps = await detectFfmpegCapabilities();
+  if (!caps.ffmpegAvailable || !fs.existsSync(sourcePath)) return '';
+  try {
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    await execFileAsync(
+      getFfmpegPath(),
+      [
+        '-y', '-i', sourcePath, '-frames:v', '1',
+        '-vf', 'scale=900:1350:force_original_aspect_ratio=decrease',
+        '-q:v', '3', outputPath,
+      ],
+      { timeout: 20_000, maxBuffer: 2 * 1024 * 1024 }
+    );
+    return fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0 ? outputPath : '';
+  } catch {
+    return '';
+  }
+}
+
 function resolveFfmpegExecutable(name: 'ffmpeg' | 'ffprobe'): string {
   const executable = process.platform === 'win32' ? `${name}.exe` : name;
   const configuredDir = process.env.ZY_FFMPEG_DIR?.trim();
@@ -163,6 +229,17 @@ export async function generateThumbnailForMedia(
   const thumbsDir = getThumbnailsDir();
   fs.mkdirSync(thumbsDir, { recursive: true });
   const outPath = path.join(thumbsDir, `media_${mediaId}.jpg`);
+
+  if (mediaType === 'movie' || mediaType === 'episode') {
+    const artwork = findSidecarArtwork(
+      path.dirname(filePath),
+      mediaType === 'movie' ? 'movie' : 'season'
+    );
+    if (artwork) {
+      const poster = await generatePosterFromImage(artwork, outPath);
+      if (poster) return poster;
+    }
+  }
 
   if (mediaType === 'photo') {
     try {
