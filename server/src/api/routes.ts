@@ -1033,7 +1033,14 @@ export function registerApiRoutes(
     const user = req.zyUser!;
     const rows = db
       .prepare(
-        `SELECT s.*,
+        `SELECT s.id, s.library_id, s.title, s.overview, s.year,
+                COALESCE(NULLIF(s.poster_path, ''), (
+                  SELECT m.thumbnail_path FROM Episodes ep
+                  JOIN MediaFiles m ON m.id = ep.media_file_id
+                  WHERE ep.series_id = s.id AND m.is_missing = 0 AND m.thumbnail_path <> ''
+                  ORDER BY ep.season_number ASC, ep.episode_number ASC LIMIT 1
+                )) AS poster_path,
+                s.backdrop_path, s.genres_json, s.created_at,
                 (SELECT COUNT(*) FROM Seasons se WHERE se.series_id = s.id) as season_count,
                 (SELECT COUNT(*) FROM Episodes ep JOIN MediaFiles m ON m.id = ep.media_file_id WHERE ep.series_id = s.id AND m.is_missing = 0) as episode_count,
                 (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'series' AND f.target_id = s.id) as is_favorite
@@ -1048,14 +1055,33 @@ export function registerApiRoutes(
   app.get('/api/catalog/series/:id', { preHandler: requireAuth }, async (req, reply) => {
     const user = req.zyUser!;
     const id = Number((req.params as { id: string }).id);
-    const series = db.prepare('SELECT * FROM Series WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const series = db.prepare(
+      `SELECT s.id, s.library_id, s.title, s.overview, s.year,
+              COALESCE(NULLIF(s.poster_path, ''), (
+                SELECT m.thumbnail_path FROM Episodes ep
+                JOIN MediaFiles m ON m.id = ep.media_file_id
+                WHERE ep.series_id = s.id AND m.is_missing = 0 AND m.thumbnail_path <> ''
+                ORDER BY ep.season_number ASC, ep.episode_number ASC LIMIT 1
+              )) AS poster_path,
+              s.backdrop_path, s.genres_json, s.created_at
+       FROM Series s WHERE s.id = ?`
+    ).get(id) as Record<string, unknown> | undefined;
     if (!series) return reply.code(404).send({ error: 'Serie no encontrada' });
     if (!canAccessLibrary(user, Number(series.library_id))) {
       return reply.code(403).send({ error: 'Acceso denegado a esta biblioteca' });
     }
 
     const seasons = db
-      .prepare('SELECT * FROM Seasons WHERE series_id = ? ORDER BY season_number ASC')
+      .prepare(
+        `SELECT se.*,
+                COALESCE(NULLIF(se.poster_path, ''), (
+                  SELECT m.thumbnail_path FROM Episodes ep
+                  JOIN MediaFiles m ON m.id = ep.media_file_id
+                  WHERE ep.season_id = se.id AND m.is_missing = 0 AND m.thumbnail_path <> ''
+                  ORDER BY ep.episode_number ASC LIMIT 1
+                )) AS poster_path
+         FROM Seasons se WHERE se.series_id = ? ORDER BY se.season_number ASC`
+      )
       .all(id);
     const episodes = db
       .prepare(
