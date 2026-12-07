@@ -174,7 +174,7 @@ export default function App() {
 
   if (authStatus.loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#060913] flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-slate-50 dark:bg-[#060913] flex items-center justify-center">
         <div className="text-sm text-slate-500 dark:text-slate-400">Iniciando ZY SHARE...</div>
       </div>
     );
@@ -272,7 +272,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#060913] text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-[100dvh] bg-slate-50 dark:bg-[#060913] text-slate-900 dark:text-slate-100 flex">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -283,7 +283,7 @@ export default function App() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-64 shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0B1120] flex flex-col transition-transform duration-200 ${
+        className={`fixed lg:sticky top-0 left-0 z-40 h-[100dvh] w-64 shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0B1120] flex flex-col transition-transform duration-200 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
