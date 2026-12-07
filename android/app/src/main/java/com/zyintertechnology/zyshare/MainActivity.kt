@@ -168,7 +168,7 @@ class MainActivity : Activity() {
                     }
                     val code = conn.responseCode
                     conn.disconnect()
-                    if (code in 200..499) { connected = base; break }
+                    if (code in 200..299) { connected = base; break }
                 } catch (_: Exception) { }
             }
             runOnUiThread {
