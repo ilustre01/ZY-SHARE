@@ -297,6 +297,7 @@ export type AppSection =
   | 'sessions'
   | 'transcoding'
   | 'network'
+  | 'remoteAccess'
   | 'storage'
   | 'security'
   | 'backups'
