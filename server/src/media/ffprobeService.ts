@@ -236,7 +236,13 @@ export async function generateThumbnailForMedia(
       mediaType === 'movie' ? 'movie' : 'season'
     );
     if (artwork) {
-      const poster = await generatePosterFromImage(artwork, outPath);
+      // Keep a separate, recognisable file name for auto artwork. Manual
+      // poster uploads use "poster_*" and must never be replaced by rescans.
+      const automaticPath = path.join(
+        thumbsDir,
+        (mediaType === 'movie' ? 'auto_movie_' : 'auto_episode_') + mediaId + '.jpg'
+      );
+      const poster = await generatePosterFromImage(artwork, automaticPath);
       if (poster) return poster;
     }
   }
