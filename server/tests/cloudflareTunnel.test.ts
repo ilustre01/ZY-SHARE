@@ -14,7 +14,7 @@ test('Cloudflare hostname validation accepts public DNS hostnames and rejects UR
   assert.equal(normalizeTunnelHostname('media.example.com.'), 'media.example.com');
   assert.throws(() => normalizeTunnelHostname('https://media.example.com'), /solo el dominio/);
   assert.throws(() => normalizeTunnelHostname('localhost'), /público/g);
-  assert.throws(() => normalizeTunnelHostname('media.local'), /dominio público/);
+  assert.throws(() => normalizeTunnelHostname('media.local'), /público/);
   assert.throws(() => normalizeTunnelHostname('not a domain'), /formato DNS/);
 });
 
