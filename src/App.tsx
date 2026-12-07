@@ -15,6 +15,7 @@ import {
   KeyRound,
   Cpu,
   Wifi,
+  Cloud,
   HardDrive,
   Shield,
   DatabaseBackup,
@@ -247,7 +248,8 @@ export default function App() {
         { id: 'devices', label: 'Dispositivos', icon: MonitorSmartphone },
         { id: 'sessions', label: 'Sesiones', icon: KeyRound },
         { id: 'transcoding', label: 'Transcodificación', icon: Cpu },
-        { id: 'network', label: 'Red', icon: Wifi },
+        { id: 'network', label: 'Red local', icon: Wifi },
+        { id: 'remoteAccess', label: 'Acceso a Internet', icon: Cloud },
         { id: 'storage', label: 'Almacenamiento', icon: HardDrive },
         { id: 'security', label: 'Seguridad', icon: Shield },
         { id: 'backups', label: 'Copias de seguridad', icon: DatabaseBackup },
@@ -476,6 +478,7 @@ export default function App() {
             section === 'sessions' ||
             section === 'transcoding' ||
             section === 'network' ||
+            section === 'remoteAccess' ||
             section === 'storage' ||
             section === 'security' ||
             section === 'backups' ||
