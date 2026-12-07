@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { CloudflareTunnelManager } from '../remote/cloudflareTunnel.ts';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -55,7 +56,8 @@ export function registerApiRoutes(
   app: FastifyInstance,
   db: DatabaseSync,
   getRunningPort: () => number,
-  wsHub: WebSocketBroadcastHub
+  wsHub: WebSocketBroadcastHub,
+  remoteAccess?: CloudflareTunnelManager
 ): void {
   const loginLimiter = new MemoryRateLimiter(15, 60_000);
   const proxyLimiter = new MemoryRateLimiter(300, 60_000);
@@ -1832,6 +1834,53 @@ export function registerApiRoutes(
     revokeSession(db, sessionId);
     logActivity(db, req.zyUser!.id, 'session_revoked', 'security', `Sesión ${sessionId} revocada`, req.ip);
     return { ok: true };
+  });
+
+  // ==================== REMOTE ACCESS / CLOUDFLARE TUNNEL ====================
+  app.get('/api/admin/remote-access/cloudflare', { preHandler: requireAdmin }, async (_req, reply) => {
+    if (!remoteAccess) return reply.code(503).send({ error: 'El servicio de acceso remoto no está disponible en este servidor.' });
+    return { remoteAccess: remoteAccess.getStatus(), originPort: getRunningPort() };
+  });
+
+  app.post('/api/admin/remote-access/cloudflare/configure', { preHandler: requireAdmin }, async (req, reply) => {
+    if (!remoteAccess) return reply.code(503).send({ error: 'El servicio de acceso remoto no está disponible en este servidor.' });
+    const body = (req.body || {}) as { hostname?: string; token?: string };
+    try {
+      await remoteAccess.configure(body.hostname || '', body.token || '');
+      const status = await remoteAccess.start();
+      logActivity(db, req.zyUser!.id, 'remote_access_configured', 'network',
+        'Configuración de acceso remoto Cloudflare actualizada', req.ip);
+      return { remoteAccess: status, originPort: getRunningPort() };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'No se pudo configurar Cloudflare Tunnel.';
+      return reply.code(400).send({ error: message, remoteAccess: remoteAccess.getStatus() });
+    }
+  });
+
+  app.post('/api/admin/remote-access/cloudflare/start', { preHandler: requireAdmin }, async (req, reply) => {
+    if (!remoteAccess) return reply.code(503).send({ error: 'El servicio de acceso remoto no está disponible en este servidor.' });
+    try {
+      const status = await remoteAccess.start();
+      logActivity(db, req.zyUser!.id, 'remote_access_started', 'network', 'Servicio Cloudflare Tunnel iniciado', req.ip);
+      return { remoteAccess: status, originPort: getRunningPort() };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'No se pudo iniciar Cloudflare Tunnel.';
+      return reply.code(400).send({ error: message, remoteAccess: remoteAccess.getStatus() });
+    }
+  });
+
+  app.post('/api/admin/remote-access/cloudflare/stop', { preHandler: requireAdmin }, async (req) => {
+    if (!remoteAccess) return { remoteAccess: null };
+    const status = await remoteAccess.stop();
+    logActivity(db, req.zyUser!.id, 'remote_access_stopped', 'network', 'Servicio Cloudflare Tunnel detenido', req.ip);
+    return { remoteAccess: status, originPort: getRunningPort() };
+  });
+
+  app.delete('/api/admin/remote-access/cloudflare', { preHandler: requireAdmin }, async (req) => {
+    if (!remoteAccess) return { remoteAccess: null };
+    const status = await remoteAccess.clearConfiguration();
+    logActivity(db, req.zyUser!.id, 'remote_access_removed', 'network', 'Configuración de Cloudflare Tunnel eliminada', req.ip);
+    return { remoteAccess: status, originPort: getRunningPort() };
   });
 
   app.get('/api/admin/settings', { preHandler: requireAdmin }, async () => {
