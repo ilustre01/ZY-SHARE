@@ -76,7 +76,7 @@ export async function startLanDiscovery(options: LanDiscoveryOptions): Promise<L
       });
     });
 
-    socket.once('error', (error) => {
+    socket.on('error', (error) => {
       if (!listening && !settled) {
         settled = true;
         try { socket.close(); } catch { /* Socket may already be closed by the OS. */ }
