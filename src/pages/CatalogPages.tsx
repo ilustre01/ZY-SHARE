@@ -12,8 +12,9 @@ import {
   FolderPlus,
   Folder,
   Heart,
+  ImagePlus,
 } from 'lucide-react';
-import { apiFetch, buildMediaStreamUrl, buildThumbnailUrl } from '../services/api';
+import { apiFetch, buildMediaStreamUrl, buildPosterUrl, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecord } from '../types/zy';
 import { formatBytes, formatDuration, parseGenres } from '../utils/formatters';
 
@@ -103,7 +104,7 @@ export function CatalogPage({
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<{
     series: SeriesRecord;
-    seasons: Array<{ id: number; season_number: number; title: string }>;
+    seasons: Array<{ id: number; season_number: number; title: string; poster_path?: string }>;
     episodes: Array<{
       id: number;
       media_file_id: number;
@@ -123,6 +124,7 @@ export function CatalogPage({
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [favoriteAlbumKeys, setFavoriteAlbumKeys] = useState<string[]>([]);
+  const [posterStatus, setPosterStatus] = useState('');
   const musicGroupHistoryRef = useRef(false);
   const seriesDetailHistoryRef = useRef(false);
 
@@ -280,6 +282,50 @@ export function CatalogPage({
     setSelectedSeries(res);
   }
 
+  async function handlePosterUpload(kind: 'movie' | 'series' | 'season', id: number, file: File) {
+    setPosterStatus('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setPosterStatus('Formato no compatible. Utiliza JPG, PNG o WebP.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPosterStatus('La imagen no puede superar los 10 MB.');
+      return;
+    }
+
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string'
+          ? resolve(reader.result)
+          : reject(new Error('No se pudo leer la imagen'));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+        reader.readAsDataURL(file);
+      });
+
+      await apiFetch(`/api/catalog/posters/${kind}/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ fileName: file.name, base64Data }),
+      });
+
+      if (kind === 'series' || kind === 'season') {
+        if (selectedSeries) {
+          const refreshed = await apiFetch<NonNullable<typeof selectedSeries>>(
+            `/api/catalog/series/${selectedSeries.series.id}`
+          );
+          setSelectedSeries(refreshed);
+        } else {
+          await loadSectionData();
+        }
+      } else {
+        await loadSectionData();
+      }
+      setPosterStatus('Portada actualizada correctamente.');
+    } catch (err) {
+      setPosterStatus(err instanceof Error ? err.message : 'No se pudo guardar la portada.');
+    }
+  }
+
   async function saveMovieMetadata(e: FormEvent) {
     e.preventDefault();
     if (!editingMovie) return;
@@ -349,11 +395,33 @@ export function CatalogPage({
         </button>
 
         <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2">
-          <div className="flex items-start justify-between gap-3">
-            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">{selectedSeries.series.title}</h1>
-            <button type="button" onClick={() => void toggleFavorite('series', selectedSeries.series.id)} aria-label={selectedSeries.series.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg border shrink-0 ' + (selectedSeries.series.is_favorite ? 'text-rose-500 border-rose-400/40 bg-rose-500/10' : 'text-slate-400 border-slate-200 dark:border-slate-700')}>
-              <Heart className={'w-4 h-4 ' + (selectedSeries.series.is_favorite ? 'fill-current' : '')} />
-            </button>
+          <div className="flex items-start gap-4">
+            <div className="w-24 sm:w-32 aspect-[2/3] rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950 flex items-center justify-center">
+              {selectedSeries.series.poster_path ? (
+                <img src={buildPosterUrl('series', selectedSeries.series.id)} alt={selectedSeries.series.title}
+                  loading="lazy" decoding="async" onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                  className="w-full h-full object-cover" />
+              ) : <Tv2 className="w-9 h-9 text-blue-200/70" />}
+            </div>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">{selectedSeries.series.title}</h1>
+                <button type="button" onClick={() => void toggleFavorite('series', selectedSeries.series.id)} aria-label={selectedSeries.series.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg border shrink-0 ' + (selectedSeries.series.is_favorite ? 'text-rose-500 border-rose-400/40 bg-rose-500/10' : 'text-slate-400 border-slate-200 dark:border-slate-700')}>
+                  <Heart className={'w-4 h-4 ' + (selectedSeries.series.is_favorite ? 'fill-current' : '')} />
+                </button>
+              </div>
+              {isAdmin && (
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer hover:border-blue-500">
+                  <ImagePlus className="w-3.5 h-3.5" /> Cambiar portada
+                  <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      if (file) void handlePosterUpload('series', selectedSeries.series.id, file);
+                      event.currentTarget.value = '';
+                    }} />
+                </label>
+              )}
+            </div>
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-400">
             {selectedSeries.seasons.length} temporadas · {selectedSeries.episodes.length} episodios
@@ -368,9 +436,29 @@ export function CatalogPage({
           const eps = selectedSeries.episodes.filter((e) => e.season_number === season.season_number);
           return (
             <div key={season.id} className="space-y-3">
-              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                {season.title}
-              </h2>
+              <div className="flex items-center gap-3">
+                <div className="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-gradient-to-br from-blue-950 to-violet-950 shrink-0 flex items-center justify-center">
+                  {season.poster_path ? (
+                    <img src={buildPosterUrl('season', season.id)} alt={season.title} loading="lazy" decoding="async"
+                      onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                      className="w-full h-full object-cover" />
+                  ) : <Tv2 className="w-5 h-5 text-blue-200/70" />}
+                </div>
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white flex-1">
+                  {season.title}
+                </h2>
+                {isAdmin && (
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer hover:border-blue-500">
+                    <ImagePlus className="w-3.5 h-3.5" /> Portada
+                    <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        if (file) void handlePosterUpload('season', season.id, file);
+                        event.currentTarget.value = '';
+                      }} />
+                  </label>
+                )}
+              </div>
               <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
                 {eps.map((ep) => (
                   <div key={ep.id} className="flex items-center justify-between gap-4 p-4 hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors">
@@ -469,6 +557,10 @@ export function CatalogPage({
         </div>
       </div>
 
+      {posterStatus && (
+        <p role="status" className="text-xs text-blue-600 dark:text-blue-300">{posterStatus}</p>
+      )}
+
       {isEmpty && (
         <div className="p-10 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] text-center space-y-3">
           <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -530,14 +622,25 @@ export function CatalogPage({
                         <Heart className={'w-4 h-4 ' + (mv.is_favorite ? 'fill-current' : '')} />
                       </button>
                     {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => setEditingMovie(mv)}
-                        aria-label={`Editar metadatos de ${mv.title}`}
-                        className="p-1 rounded text-slate-400 hover:text-blue-500"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
+                      <>
+                        <label title="Cambiar portada" className="p-1 rounded text-slate-400 hover:text-blue-500 cursor-pointer">
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+                            onChange={(event) => {
+                              const file = event.currentTarget.files?.[0];
+                              if (file) void handlePosterUpload('movie', mv.id, file);
+                              event.currentTarget.value = '';
+                            }} />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setEditingMovie(mv)}
+                          aria-label={`Editar metadatos de ${mv.title}`}
+                          className="p-1 rounded text-slate-400 hover:text-blue-500"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     )}
                     </div>
                   </div>
@@ -571,10 +674,18 @@ export function CatalogPage({
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {filteredSeries.map((sr) => (
             <article key={sr.id} className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
-              <button type="button" onClick={() => openSeriesDetail(sr.id)} className="w-full text-left p-5 space-y-2">
-                <div className="w-10 h-10 rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-2"><Tv2 className="w-5 h-5" /></div>
-                <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">{sr.title}</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{sr.season_count} temporadas · {sr.episode_count} episodios</p>
+              <button type="button" onClick={() => openSeriesDetail(sr.id)} className="w-full text-left">
+                <div className="relative aspect-[2/3] bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950 flex items-center justify-center overflow-hidden">
+                  {sr.poster_path ? (
+                    <img src={buildPosterUrl('series', sr.id)} alt={sr.title} loading="lazy" decoding="async"
+                      onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                      className="absolute inset-0 w-full h-full object-cover" />
+                  ) : <Tv2 className="w-10 h-10 text-blue-200/70" />}
+                </div>
+                <div className="p-3 space-y-2">
+                  <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">{sr.title}</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{sr.season_count} temporadas · {sr.episode_count} episodios</p>
+                </div>
               </button>
               <div className="px-4 pb-3 flex justify-end">
                 <button type="button" onClick={() => void toggleFavorite('series', sr.id)} aria-label={sr.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg ' + (sr.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
