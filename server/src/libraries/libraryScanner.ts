@@ -1,9 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { getSetting } from '../database/db.ts';
+import { getSetting, getThumbnailsDir } from '../database/db.ts';
 import { sanitizeFolderInput } from '../security/pathGuard.ts';
-import { generateThumbnailForMedia, probeMediaFile } from '../media/ffprobeService.ts';
+import {
+  findSidecarArtwork,
+  generatePosterFromImage,
+  generateThumbnailForMedia,
+  probeMediaFile,
+} from '../media/ffprobeService.ts';
 import { parseEpisodeFilename, parseMovieFilename } from './filenameParser.ts';
 
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts']);
@@ -71,12 +76,18 @@ export function getMimeTypeForExt(ext: string): string {
 
 export function inferMediaType(libraryCategory: string, ext: string): string | null {
   const lower = ext.toLowerCase();
-  if (PHOTO_EXTS.has(lower)) return 'photo';
+  const category = libraryCategory.trim().toLowerCase();
+  if (PHOTO_EXTS.has(lower)) {
+    // Artwork files inside movie, series and music folders are sidecar assets,
+    // not independent catalogue entries. Only photo libraries index them.
+    if (category.includes('fotograf') || category.includes('foto') ||
+        category.includes('photo') || category.includes('image')) return 'photo';
+    return null;
+  }
   if (AUDIO_EXTS.has(lower)) return 'music';
   if (VIDEO_EXTS.has(lower)) {
-    const cat = libraryCategory.toLowerCase();
-    if (cat === 'series' || cat === 'anime') return 'episode';
-    if (cat === 'películas' || cat === 'peliculas' || cat === 'documentales') return 'movie';
+    if (category === 'series' || category === 'anime') return 'episode';
+    if (category === 'películas' || category === 'peliculas' || category === 'documentales') return 'movie';
     return 'video';
   }
   return null;
@@ -266,7 +277,22 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext);
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(JSON.stringify(subtitles), existing.id);
       const hasMetadata = existing.metadata_json && existing.metadata_json !== '{}';
-      if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata)) enqueueProbe(db, existing.id, fullPath, mediaType);
+      const sidecar = mediaType === 'movie'
+        ? findSidecarArtwork(path.dirname(fullPath), 'movie')
+        : mediaType === 'episode'
+          ? findSidecarArtwork(path.dirname(fullPath), 'season')
+          : null;
+      let sidecarIsNewer = false;
+      if (sidecar && existing.thumbnail_path && fs.existsSync(existing.thumbnail_path)) {
+        try {
+          sidecarIsNewer = fs.statSync(sidecar).mtimeMs > fs.statSync(existing.thumbnail_path).mtimeMs;
+        } catch {
+          sidecarIsNewer = false;
+        }
+      }
+      if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) || sidecarIsNewer) {
+        enqueueProbe(db, existing.id, fullPath, mediaType);
+      }
       continue;
     }
 
@@ -346,6 +372,25 @@ function syncCatalogRecord(db: DatabaseSync, libraryId: number, mediaFileId: num
   }
 }
 
+function findSeriesFolder(filePath: string, sourceRoot: string, seriesTitle: string): string {
+  const root = path.resolve(sourceRoot);
+  let current = path.resolve(path.dirname(filePath));
+  const ancestors: string[] = [];
+
+  while (current === root || current.startsWith(root + path.sep)) {
+    ancestors.push(current);
+    if (current === root) break;
+    current = path.dirname(current);
+  }
+
+  const exact = ancestors.find((candidate) =>
+    path.basename(candidate).trim().toLocaleLowerCase() === seriesTitle.trim().toLocaleLowerCase()
+  );
+  if (exact) return exact;
+  // Common layout: Library/Series/Season 01/Episode.mkv.
+  return ancestors.length > 1 ? ancestors[1] : (ancestors[0] || root);
+}
+
 export async function waitForProbeQueue(): Promise<void> {
   while (probeWorkerRunning || probeQueue.length > 0) {
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
@@ -383,6 +428,52 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
         db.prepare('UPDATE MediaFiles SET thumbnail_path = ? WHERE id = ?').run(thumbPath, job.mediaId);
         db.prepare("UPDATE Movies SET poster_path = CASE WHEN poster_path = '' THEN ? ELSE poster_path END WHERE media_file_id = ?").run(thumbPath, job.mediaId);
         db.prepare("UPDATE Episodes SET still_path = CASE WHEN still_path = '' THEN ? ELSE still_path END WHERE media_file_id = ?").run(thumbPath, job.mediaId);
+      }
+
+      if (job.mediaType === 'episode') {
+        const episode = db.prepare(
+          `SELECT ep.series_id, ep.season_id, sr.title AS series_title,
+                  sr.poster_path AS series_poster_path, se.poster_path AS season_poster_path,
+                  ms.folder_path AS source_root
+           FROM Episodes ep
+           JOIN Series sr ON sr.id = ep.series_id
+           JOIN Seasons se ON se.id = ep.season_id
+           JOIN MediaFiles mf ON mf.id = ep.media_file_id
+           LEFT JOIN MediaSources ms ON ms.id = mf.source_id
+           WHERE ep.media_file_id = ?`
+        ).get(job.mediaId) as {
+          series_id: number; season_id: number; series_title: string;
+          series_poster_path: string; season_poster_path: string; source_root: string | null;
+        } | undefined;
+
+        if (episode) {
+          const thumbnailsDir = getThumbnailsDir();
+          const sourceRoot = episode.source_root || path.parse(path.resolve(job.filePath)).root;
+          const seriesFolder = findSeriesFolder(job.filePath, sourceRoot, episode.series_title);
+
+          if (!episode.series_poster_path) {
+            const sidecar = findSidecarArtwork(seriesFolder, 'series');
+            const output = path.join(thumbnailsDir, 'series_' + episode.series_id + '.jpg');
+            const artwork = sidecar ? await generatePosterFromImage(sidecar, output) : '';
+            const fallback = artwork || thumbPath;
+            if (fallback) {
+              db.prepare("UPDATE Series SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '')")
+                .run(fallback, episode.series_id);
+            }
+          }
+
+          if (!episode.season_poster_path) {
+            const seasonFolder = path.dirname(job.filePath);
+            const sidecar = findSidecarArtwork(seasonFolder, 'season');
+            const output = path.join(thumbnailsDir, 'season_' + episode.season_id + '.jpg');
+            const artwork = sidecar ? await generatePosterFromImage(sidecar, output) : '';
+            const fallback = artwork || thumbPath;
+            if (fallback) {
+              db.prepare("UPDATE Seasons SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '')")
+                .run(fallback, episode.season_id);
+            }
+          }
+        }
       }
     }
   } finally {
