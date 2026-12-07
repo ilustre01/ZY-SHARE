@@ -282,15 +282,49 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
         : mediaType === 'episode'
           ? findSidecarArtwork(path.dirname(fullPath), 'season')
           : null;
-      let sidecarIsNewer = false;
-      if (sidecar && existing.thumbnail_path && fs.existsSync(existing.thumbnail_path)) {
+      const thumbnailName = path.basename(existing.thumbnail_path || '');
+      const manualMoviePoster = mediaType === 'movie' && thumbnailName.startsWith('poster_movie_');
+      const automaticArtwork = mediaType === 'movie'
+        ? thumbnailName.startsWith('auto_movie_')
+        : mediaType === 'episode'
+          ? thumbnailName.startsWith('auto_episode_')
+          : false;
+      let sidecarIsNewer = Boolean(sidecar && !manualMoviePoster && !automaticArtwork);
+      if (sidecar && automaticArtwork && existing.thumbnail_path && fs.existsSync(existing.thumbnail_path)) {
         try {
           sidecarIsNewer = fs.statSync(sidecar).mtimeMs > fs.statSync(existing.thumbnail_path).mtimeMs;
         } catch {
           sidecarIsNewer = false;
         }
       }
-      if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) || sidecarIsNewer) {
+
+      let seriesArtworkIsNewer = false;
+      if (mediaType === 'episode') {
+        const parsed = parseEpisodeFilename(relativePath);
+        const seriesTitle = parsed?.seriesTitle || path.basename(path.dirname(relativePath)) || 'Serie';
+        const seriesFolder = findSeriesFolder(fullPath, rootDir, seriesTitle);
+        const seriesSidecar = findSidecarArtwork(seriesFolder, 'series');
+        if (seriesSidecar) {
+          const seriesPoster = db.prepare(
+            'SELECT sr.poster_path FROM Episodes ep JOIN Series sr ON sr.id = ep.series_id WHERE ep.media_file_id = ?'
+          ).get(existing.id) as { poster_path: string } | undefined;
+          const currentPoster = String(seriesPoster?.poster_path || '');
+          if (!path.basename(currentPoster).startsWith('poster_series_')) {
+            if (!path.basename(currentPoster).startsWith('auto_series_') || !fs.existsSync(currentPoster)) {
+              seriesArtworkIsNewer = true;
+            } else {
+              try {
+                seriesArtworkIsNewer = fs.statSync(seriesSidecar).mtimeMs > fs.statSync(currentPoster).mtimeMs;
+              } catch {
+                seriesArtworkIsNewer = false;
+              }
+            }
+          }
+        }
+      }
+
+      if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) ||
+          sidecarIsNewer || seriesArtworkIsNewer) {
         enqueueProbe(db, existing.id, fullPath, mediaType);
       }
       continue;
@@ -425,9 +459,25 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
       }
       const thumbPath = await generateThumbnailForMedia(job.mediaId, job.filePath, job.mediaType, duration);
       if (thumbPath) {
-        db.prepare('UPDATE MediaFiles SET thumbnail_path = ? WHERE id = ?').run(thumbPath, job.mediaId);
-        db.prepare("UPDATE Movies SET poster_path = CASE WHEN poster_path = '' THEN ? ELSE poster_path END WHERE media_file_id = ?").run(thumbPath, job.mediaId);
-        db.prepare("UPDATE Episodes SET still_path = CASE WHEN still_path = '' THEN ? ELSE still_path END WHERE media_file_id = ?").run(thumbPath, job.mediaId);
+        const thumbName = path.basename(thumbPath);
+        const isAutomaticPoster = thumbName.startsWith('auto_');
+        const currentMedia = db.prepare('SELECT thumbnail_path FROM MediaFiles WHERE id = ?').get(job.mediaId) as { thumbnail_path: string } | undefined;
+        const hasManualMoviePoster = job.mediaType === 'movie' &&
+          path.basename(String(currentMedia?.thumbnail_path || '')).startsWith('poster_movie_');
+
+        if (!hasManualMoviePoster) {
+          db.prepare('UPDATE MediaFiles SET thumbnail_path = ? WHERE id = ?').run(thumbPath, job.mediaId);
+        }
+        if (job.mediaType === 'movie' && !hasManualMoviePoster) {
+          db.prepare(
+            "UPDATE Movies SET poster_path = CASE WHEN poster_path = '' OR (? = 1 AND poster_path LIKE 'auto_%') THEN ? ELSE poster_path END WHERE media_file_id = ?"
+          ).run(isAutomaticPoster ? 1 : 0, thumbPath, job.mediaId);
+        }
+        if (job.mediaType === 'episode') {
+          db.prepare(
+            "UPDATE Episodes SET still_path = CASE WHEN still_path = '' OR (? = 1 AND still_path LIKE 'auto_%') THEN ? ELSE still_path END WHERE media_file_id = ?"
+          ).run(isAutomaticPoster ? 1 : 0, thumbPath, job.mediaId);
+        }
       }
 
       if (job.mediaType === 'episode') {
@@ -451,26 +501,32 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
           const sourceRoot = episode.source_root || path.parse(path.resolve(job.filePath)).root;
           const seriesFolder = findSeriesFolder(job.filePath, sourceRoot, episode.series_title);
 
-          if (!episode.series_poster_path) {
+          const seriesPosterIsAutomatic =
+            path.basename(episode.series_poster_path || '').startsWith('auto_');
+          if (!episode.series_poster_path || seriesPosterIsAutomatic) {
             const sidecar = findSidecarArtwork(seriesFolder, 'series');
-            const output = path.join(thumbnailsDir, 'series_' + episode.series_id + '.jpg');
+            const output = path.join(thumbnailsDir, 'auto_series_' + episode.series_id + '.jpg');
             const artwork = sidecar ? await generatePosterFromImage(sidecar, output) : '';
             const fallback = artwork || thumbPath;
             if (fallback) {
-              db.prepare("UPDATE Series SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '')")
-                .run(fallback, episode.series_id);
+              db.prepare(
+                "UPDATE Series SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%')"
+              ).run(fallback, episode.series_id);
             }
           }
 
-          if (!episode.season_poster_path) {
+          const seasonPosterIsAutomatic =
+            path.basename(episode.season_poster_path || '').startsWith('auto_');
+          if (!episode.season_poster_path || seasonPosterIsAutomatic) {
             const seasonFolder = path.dirname(job.filePath);
             const sidecar = findSidecarArtwork(seasonFolder, 'season');
-            const output = path.join(thumbnailsDir, 'season_' + episode.season_id + '.jpg');
+            const output = path.join(thumbnailsDir, 'auto_season_' + episode.season_id + '.jpg');
             const artwork = sidecar ? await generatePosterFromImage(sidecar, output) : '';
             const fallback = artwork || thumbPath;
             if (fallback) {
-              db.prepare("UPDATE Seasons SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '')")
-                .run(fallback, episode.season_id);
+              db.prepare(
+                "UPDATE Seasons SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%')"
+              ).run(fallback, episode.season_id);
             }
           }
         }
