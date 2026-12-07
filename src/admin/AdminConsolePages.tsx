@@ -606,6 +606,9 @@ export function AdminConsolePage({
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
               Autoriza carpetas locales del disco duro. El servidor nunca lee archivos fuera de las bibliotecas configuradas.
             </p>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              El explorador selecciona carpetas del equipo donde se ejecuta el servidor ZY SHARE. Desde la APK Android se muestran las unidades y carpetas del PC; no la memoria del teléfono, porque el servidor que escanea la biblioteca está en el PC.
+            </p>
           </div>
 
           {isAdmin && (
@@ -718,7 +721,7 @@ export function AdminConsolePage({
             <div className="p-4 rounded-xl border border-blue-500/40 bg-white dark:bg-[#0B1120] space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate">
-                  Explorador: {fsBrowser.currentPath}
+                  Explorador del servidor: {fsBrowser.currentPath}
                 </p>
                 <div className="flex items-center gap-2">
                   {fsBrowser.parentPath && (
