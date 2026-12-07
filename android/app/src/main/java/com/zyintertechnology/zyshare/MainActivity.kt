@@ -695,9 +695,6 @@ class MainActivity : Activity() {
         view.settings.loadWithOverviewMode = false
         view.settings.textZoom = 100
         view.addJavascriptInterface(PlaybackJavascriptBridge(), "ZYPlaybackBridge")
-        view.settings.useWideViewPort = true
-        view.settings.loadWithOverviewMode = false
-        view.settings.textZoom = 100
         view.settings.mediaPlaybackRequiresUserGesture = false
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
