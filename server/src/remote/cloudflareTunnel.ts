@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -62,7 +62,7 @@ export class CloudflareTunnelManager {
   private readonly tokenPath: string;
   private readonly originPort: number;
   private readonly requestedBinaryPath?: string;
-  private child: ChildProcessWithoutNullStreams | null = null;
+  private child: ChildProcess | null = null;
   private runtimeState: CloudflareTunnelState = 'not-configured';
   private lastError = '';
   private startedAt: string | null = null;
@@ -200,10 +200,10 @@ export class CloudflareTunnelManager {
     });
     this.child = child;
 
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => this.appendLog(chunk));
-    child.stderr.on('data', (chunk: string) => this.appendLog(chunk));
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => this.appendLog(chunk));
+    child.stderr?.on('data', (chunk: string) => this.appendLog(chunk));
     child.on('error', (error) => {
       this.runtimeState = 'error';
       this.lastError = error.message.slice(0, 500);
