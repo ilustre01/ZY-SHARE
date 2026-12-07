@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
@@ -26,7 +27,7 @@ import { deleteDevice, listActiveSessions, listDevices, setDeviceAuthorization }
 import { getActiveScanProgress, getMimeTypeForExt, normalizeMediaRoot, scanLibrary, scanLibrarySource } from '../libraries/libraryScanner.ts';
 import { proxyHlsResource } from '../live-tv/hlsProxy.ts';
 import { createOrImportPlaylist, refreshPlaylist } from '../live-tv/liveTvService.ts';
-import { detectFfmpegCapabilities, generateThumbnailForMedia } from '../media/ffprobeService.ts';
+import { detectFfmpegCapabilities, generatePosterFromImage, generateThumbnailForMedia } from '../media/ffprobeService.ts';
 import { createStreamTicket } from '../security/crypto.ts';
 import { isPathInsideAnyDirectory, isPathInsideDirectory, sanitizeFolderInput } from '../security/pathGuard.ts';
 import { MemoryRateLimiter } from '../security/rateLimit.ts';
@@ -882,6 +883,116 @@ export function registerApiRoutes(
       return true;
     });
     return { movies: filtered };
+  });
+
+  app.get('/api/catalog/posters/:kind/:id', async (req, reply) => {
+    const user = authenticateRequest(req, true);
+    if (!user) return reply.code(401).send({ error: 'No autorizado' });
+    const params = req.params as { kind: string; id: string };
+    const id = Number(params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return reply.code(400).send({ error: 'Identificador inválido' });
+
+    let record: { library_id: number; poster_path: string } | undefined;
+    if (params.kind === 'series') {
+      record = db.prepare('SELECT library_id, poster_path FROM Series WHERE id = ?').get(id) as typeof record;
+    } else if (params.kind === 'season') {
+      record = db.prepare(
+        'SELECT sr.library_id, se.poster_path FROM Seasons se JOIN Series sr ON sr.id = se.series_id WHERE se.id = ?'
+      ).get(id) as typeof record;
+    } else if (params.kind === 'movie') {
+      record = db.prepare(
+        'SELECT m.library_id, mv.poster_path FROM Movies mv JOIN MediaFiles m ON m.id = mv.media_file_id WHERE mv.id = ?'
+      ).get(id) as typeof record;
+    } else {
+      return reply.code(404).send({ error: 'Tipo de portada no encontrado' });
+    }
+
+    if (!record) return reply.code(404).send({ error: 'Portada no encontrada' });
+    if (!canAccessLibrary(user, Number(record.library_id))) {
+      return reply.code(403).send({ error: 'No tienes permiso para ver esta biblioteca' });
+    }
+
+    const posterPath = String(record.poster_path || '');
+    if (!posterPath || !isPathInsideDirectory(posterPath, getThumbnailsDir()) || !fs.existsSync(posterPath)) {
+      return reply.code(404).send({ error: 'La portada todavía no está disponible' });
+    }
+
+    reply.header('Content-Type', 'image/jpeg');
+    reply.header('Cache-Control', 'private, max-age=86400');
+    return reply.send(fs.createReadStream(posterPath));
+  });
+
+  app.put('/api/catalog/posters/:kind/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const params = req.params as { kind: string; id: string };
+    const id = Number(params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return reply.code(400).send({ error: 'Identificador inválido' });
+
+    let libraryId: number | undefined;
+    let mediaFileId: number | undefined;
+    if (params.kind === 'series') {
+      const row = db.prepare('SELECT library_id FROM Series WHERE id = ?').get(id) as { library_id: number } | undefined;
+      libraryId = row?.library_id;
+    } else if (params.kind === 'season') {
+      const row = db.prepare(
+        'SELECT sr.library_id FROM Seasons se JOIN Series sr ON sr.id = se.series_id WHERE se.id = ?'
+      ).get(id) as { library_id: number } | undefined;
+      libraryId = row?.library_id;
+    } else if (params.kind === 'movie') {
+      const row = db.prepare(
+        'SELECT m.library_id, mv.media_file_id FROM Movies mv JOIN MediaFiles m ON m.id = mv.media_file_id WHERE mv.id = ?'
+      ).get(id) as { library_id: number; media_file_id: number } | undefined;
+      libraryId = row?.library_id;
+      mediaFileId = row?.media_file_id;
+    } else {
+      return reply.code(404).send({ error: 'Tipo de portada no encontrado' });
+    }
+    if (!libraryId) return reply.code(404).send({ error: 'Elemento de catálogo no encontrado' });
+
+    const body = (req.body || {}) as { fileName?: string; base64Data?: string };
+    const encoded = String(body.base64Data || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    if (!encoded || encoded.length > 14_000_000) {
+      return reply.code(413).send({ error: 'Selecciona una imagen de hasta 10 MB' });
+    }
+
+    const image = Buffer.from(encoded, 'base64');
+    if (image.length < 16 || image.length > 10 * 1024 * 1024) {
+      return reply.code(400).send({ error: 'La imagen está vacía o supera los 10 MB' });
+    }
+    const isJpeg = image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+    const isPng = image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const isWebp = image.toString('ascii', 0, 4) === 'RIFF' && image.toString('ascii', 8, 12) === 'WEBP';
+    if (!isJpeg && !isPng && !isWebp) {
+      return reply.code(415).send({ error: 'Formato no compatible. Utiliza JPG, PNG o WebP.' });
+    }
+
+    const thumbsDir = getThumbnailsDir();
+    fs.mkdirSync(thumbsDir, { recursive: true });
+    const extension = isJpeg ? '.jpg' : isPng ? '.png' : '.webp';
+    const temporaryPath = path.join(thumbsDir, 'poster-upload-' + randomUUID() + extension);
+    const outputPath = path.join(thumbsDir, 'poster_' + params.kind + '_' + id + '.jpg');
+
+    try {
+      fs.writeFileSync(temporaryPath, image, { flag: 'wx' });
+      const generated = await generatePosterFromImage(temporaryPath, outputPath);
+      if (!generated) return reply.code(400).send({ error: 'No se pudo procesar la portada seleccionada' });
+
+      if (params.kind === 'series') {
+        db.prepare('UPDATE Series SET poster_path = ? WHERE id = ?').run(generated, id);
+      } else if (params.kind === 'season') {
+        db.prepare('UPDATE Seasons SET poster_path = ? WHERE id = ?').run(generated, id);
+      } else {
+        db.prepare('UPDATE Movies SET poster_path = ? WHERE id = ?').run(generated, id);
+        if (mediaFileId) db.prepare('UPDATE MediaFiles SET thumbnail_path = ? WHERE id = ?').run(generated, mediaFileId);
+      }
+
+      logActivity(db, req.zyUser!.id, 'catalog_poster_updated', 'libraries',
+        'Portada manual actualizada (' + params.kind + ' #' + id + ')', req.ip);
+      return { ok: true, posterPath: generated };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'No se pudo guardar la portada' });
+    } finally {
+      try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); } catch { /* temporary cleanup is best-effort */ }
+    }
   });
 
   app.patch('/api/catalog/movies/:id', { preHandler: requireAdmin }, async (req, reply) => {
