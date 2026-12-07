@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { getSetting, getThumbnailsDir } from '../database/db.ts';
 import { sanitizeFolderInput } from '../security/pathGuard.ts';
 import {
+  findMovieArtworkForFile,
   findSidecarArtwork,
   generatePosterFromImage,
   generateThumbnailForMedia,
@@ -278,7 +279,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(JSON.stringify(subtitles), existing.id);
       const hasMetadata = existing.metadata_json && existing.metadata_json !== '{}';
       const sidecar = mediaType === 'movie'
-        ? findSidecarArtwork(path.dirname(fullPath), 'movie')
+        ? findMovieArtworkForFile(fullPath)
         : mediaType === 'episode'
           ? findSidecarArtwork(path.dirname(fullPath), 'season')
           : null;
