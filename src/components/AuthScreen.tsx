@@ -75,7 +75,7 @@ export function AuthScreen({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#060913] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-50 dark:bg-[#060913] text-slate-900 dark:text-slate-100 flex flex-col">
       <header className="flex items-center justify-between gap-6 px-6 py-4 border-b border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-[#0B1120]/80 backdrop-blur-md">
         <ZyShareLogo size={32} />
         <div className="flex items-center gap-3">
