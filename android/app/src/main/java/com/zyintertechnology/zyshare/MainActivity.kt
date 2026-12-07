@@ -304,7 +304,7 @@ class MainActivity : Activity() {
             textSize = 12.5f
             setTextColor(0xFFCBD6E9.toInt())
             setPadding(0, dp(6), 0, 0)
-            lineSpacingExtra = dp(2).toFloat()
+            setLineSpacing(dp(2).toFloat(), 1.0f)
         }
         statusPanel.addView(status, matchWrap())
         content.addView(statusPanel, LinearLayout.LayoutParams(-1, -2))
