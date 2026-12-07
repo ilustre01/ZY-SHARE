@@ -470,13 +470,13 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
         }
         if (job.mediaType === 'movie' && !hasManualMoviePoster) {
           db.prepare(
-            "UPDATE Movies SET poster_path = CASE WHEN poster_path = '' OR (? = 1 AND poster_path LIKE 'auto_%') THEN ? ELSE poster_path END WHERE media_file_id = ?"
-          ).run(isAutomaticPoster ? 1 : 0, thumbPath, job.mediaId);
+            "UPDATE Movies SET poster_path = CASE WHEN poster_path = '' OR poster_path LIKE 'auto_%' OR poster_path LIKE 'media_%' THEN ? ELSE poster_path END WHERE media_file_id = ?"
+          ).run(thumbPath, job.mediaId);
         }
         if (job.mediaType === 'episode') {
           db.prepare(
-            "UPDATE Episodes SET still_path = CASE WHEN still_path = '' OR (? = 1 AND still_path LIKE 'auto_%') THEN ? ELSE still_path END WHERE media_file_id = ?"
-          ).run(isAutomaticPoster ? 1 : 0, thumbPath, job.mediaId);
+            "UPDATE Episodes SET still_path = CASE WHEN still_path = '' OR still_path LIKE 'auto_%' OR still_path LIKE 'media_%' THEN ? ELSE still_path END WHERE media_file_id = ?"
+          ).run(thumbPath, job.mediaId);
         }
       }
 
@@ -513,7 +513,7 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             const fallback = artwork || thumbPath;
             if (fallback) {
               db.prepare(
-                "UPDATE Series SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%')"
+                "UPDATE Series SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%' OR poster_path LIKE 'media_%' OR poster_path LIKE 'series_%')"
               ).run(fallback, episode.series_id);
             }
           }
@@ -531,7 +531,7 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             const fallback = artwork || thumbPath;
             if (fallback) {
               db.prepare(
-                "UPDATE Seasons SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%')"
+                "UPDATE Seasons SET poster_path = ? WHERE id = ? AND (poster_path IS NULL OR poster_path = '' OR poster_path LIKE 'auto_%' OR poster_path LIKE 'media_%' OR poster_path LIKE 'season_%')"
               ).run(fallback, episode.season_id);
             }
           }
