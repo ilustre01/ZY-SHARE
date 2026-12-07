@@ -2,6 +2,8 @@ package com.zyintertechnology.zyshare
 
 import android.app.Activity
 import android.animation.ValueAnimator
+import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -60,6 +63,9 @@ class MainActivity : Activity() {
     private var fullscreenCustomViewCallback: WebChromeClient.CustomViewCallback? = null
     private var originalSystemUiVisibility = 0
     private var originalWindowWasFullscreen = false
+    private var originalRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var serverOrigin: String? = null
+    private var videoPlaybackActive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -596,7 +602,83 @@ class MainActivity : Activity() {
         status?.text = message
     }
 
+    private fun originKey(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        return try {
+            val parsed = URL(value)
+            val scheme = parsed.protocol.lowercase()
+            if (scheme != "http" && scheme != "https") return null
+            val effectivePort = if (parsed.port >= 0) parsed.port else parsed.defaultPort
+            scheme + "://" + parsed.host.lowercase() + ":" + effectivePort
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun setVideoPlaybackActive(active: Boolean) {
+        if (videoPlaybackActive == active) return
+        videoPlaybackActive = active
+        if (active) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private inner class PlaybackJavascriptBridge {
+        @JavascriptInterface
+        fun setVideoPlaying(active: Boolean) {
+            runOnUiThread {
+                // Accept native playback notifications only from the configured server origin.
+                if (originKey(webView?.url) == serverOrigin) {
+                    setVideoPlaybackActive(active)
+                } else {
+                    setVideoPlaybackActive(false)
+                }
+            }
+        }
+    }
+
+    private fun installPlaybackMonitor(view: WebView) {
+        val script = """
+            (function () {
+              if (window.__zySharePlaybackMonitorInstalled) return;
+              window.__zySharePlaybackMonitorInstalled = true;
+              var observed = new WeakSet();
+              function report() {
+                var active = false;
+                document.querySelectorAll('video').forEach(function (video) {
+                  if (!video.paused && !video.ended && video.readyState >= 2) active = true;
+                });
+                try {
+                  if (window.ZYPlaybackBridge) window.ZYPlaybackBridge.setVideoPlaying(active);
+                } catch (_) {}
+              }
+              function bind(video) {
+                if (observed.has(video)) return;
+                observed.add(video);
+                ['play', 'playing', 'pause', 'ended', 'emptied', 'error', 'waiting'].forEach(function (eventName) {
+                  video.addEventListener(eventName, report, { passive: true });
+                });
+              }
+              function scan() {
+                document.querySelectorAll('video').forEach(bind);
+                report();
+              }
+              var observer = new MutationObserver(scan);
+              if (document.documentElement) {
+                observer.observe(document.documentElement, { childList: true, subtree: true });
+              }
+              document.addEventListener('visibilitychange', report);
+              scan();
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(script, null)
+    }
+
     private fun openServer(base: String) {
+        setVideoPlaybackActive(false)
+        serverOrigin = originKey(base)
         val container = FrameLayout(this).apply { setBackgroundColor(COLOR_BACKGROUND) }
         val view = WebView(this).apply { setBackgroundColor(COLOR_BACKGROUND) }
         webView = view
@@ -609,6 +691,10 @@ class MainActivity : Activity() {
         }
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        view.settings.useWideViewPort = true
+        view.settings.loadWithOverviewMode = false
+        view.settings.textZoom = 100
+        view.addJavascriptInterface(PlaybackJavascriptBridge(), "ZYPlaybackBridge")
         view.settings.useWideViewPort = true
         view.settings.loadWithOverviewMode = false
         view.settings.textZoom = 100
@@ -632,6 +718,7 @@ class MainActivity : Activity() {
                 originalSystemUiVisibility = window.decorView.systemUiVisibility
                 originalWindowWasFullscreen =
                     (window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
+                originalRequestedOrientation = requestedOrientation
                 fullscreenCustomView = view
                 fullscreenCustomViewCallback = callback
                 webView?.visibility = View.GONE
@@ -640,6 +727,7 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ))
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                 window.decorView.systemUiVisibility =
                     View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -661,10 +749,17 @@ class MainActivity : Activity() {
             }
             override fun onPageFinished(v: WebView, url: String) {
                 progress.visibility = View.GONE
+                if (originKey(url) == serverOrigin) installPlaybackMonitor(v)
             }
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                val scheme = request.url.scheme ?: return true
-                return scheme != "http" && scheme != "https"
+                val target = request.url.toString()
+                if (originKey(target) == serverOrigin) return false
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                    true
+                } catch (_: Exception) {
+                    true
+                }
             }
         }
         serverContainer = container
@@ -689,6 +784,7 @@ class MainActivity : Activity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         }
         window.decorView.systemUiVisibility = originalSystemUiVisibility
+        requestedOrientation = originalRequestedOrientation
 
         if (notifyWebView) callback?.onCustomViewHidden()
     }
@@ -709,6 +805,9 @@ class MainActivity : Activity() {
         if (fullscreenCustomView != null) {
             leaveFullscreenCustomView(notifyWebView = true)
         }
+        setVideoPlaybackActive(false)
+        webView?.removeJavascriptInterface("ZYPlaybackBridge")
+        serverOrigin = null
         serverContainer = null
         mainHandler.removeCallbacksAndMessages(null)
         webView?.destroy()
