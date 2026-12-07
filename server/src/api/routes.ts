@@ -896,14 +896,31 @@ export function registerApiRoutes(
 
     let record: { library_id: number; poster_path: string } | undefined;
     if (params.kind === 'series') {
-      record = db.prepare('SELECT library_id, poster_path FROM Series WHERE id = ?').get(id) as typeof record;
+      record = db.prepare(
+        `SELECT s.library_id,
+                COALESCE(NULLIF(s.poster_path, ''), (
+                  SELECT m.thumbnail_path FROM Episodes ep
+                  JOIN MediaFiles m ON m.id = ep.media_file_id
+                  WHERE ep.series_id = s.id AND m.is_missing = 0 AND m.thumbnail_path <> ''
+                  ORDER BY ep.season_number ASC, ep.episode_number ASC LIMIT 1
+                )) AS poster_path
+         FROM Series s WHERE s.id = ?`
+      ).get(id) as typeof record;
     } else if (params.kind === 'season') {
       record = db.prepare(
-        'SELECT sr.library_id, se.poster_path FROM Seasons se JOIN Series sr ON sr.id = se.series_id WHERE se.id = ?'
+        `SELECT sr.library_id,
+                COALESCE(NULLIF(se.poster_path, ''), (
+                  SELECT m.thumbnail_path FROM Episodes ep
+                  JOIN MediaFiles m ON m.id = ep.media_file_id
+                  WHERE ep.season_id = se.id AND m.is_missing = 0 AND m.thumbnail_path <> ''
+                  ORDER BY ep.episode_number ASC LIMIT 1
+                )) AS poster_path
+         FROM Seasons se JOIN Series sr ON sr.id = se.series_id WHERE se.id = ?`
       ).get(id) as typeof record;
     } else if (params.kind === 'movie') {
       record = db.prepare(
-        'SELECT m.library_id, mv.poster_path FROM Movies mv JOIN MediaFiles m ON m.id = mv.media_file_id WHERE mv.id = ?'
+        `SELECT m.library_id, COALESCE(NULLIF(mv.poster_path, ''), m.thumbnail_path) AS poster_path
+         FROM Movies mv JOIN MediaFiles m ON m.id = mv.media_file_id WHERE mv.id = ?`
       ).get(id) as typeof record;
     } else {
       return reply.code(404).send({ error: 'Tipo de portada no encontrado' });
