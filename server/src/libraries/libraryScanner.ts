@@ -501,8 +501,11 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
           const sourceRoot = episode.source_root || path.parse(path.resolve(job.filePath)).root;
           const seriesFolder = findSeriesFolder(job.filePath, sourceRoot, episode.series_title);
 
-          const seriesPosterIsAutomatic =
-            path.basename(episode.series_poster_path || '').startsWith('auto_');
+          const seriesPosterName = path.basename(episode.series_poster_path || '');
+          const seriesPosterIsAutomatic = !seriesPosterName ||
+            seriesPosterName.startsWith('auto_') ||
+            seriesPosterName.startsWith('media_') ||
+            seriesPosterName.startsWith('series_');
           if (!episode.series_poster_path || seriesPosterIsAutomatic) {
             const sidecar = findSidecarArtwork(seriesFolder, 'series');
             const output = path.join(thumbnailsDir, 'auto_series_' + episode.series_id + '.jpg');
@@ -515,8 +518,11 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             }
           }
 
-          const seasonPosterIsAutomatic =
-            path.basename(episode.season_poster_path || '').startsWith('auto_');
+          const seasonPosterName = path.basename(episode.season_poster_path || '');
+          const seasonPosterIsAutomatic = !seasonPosterName ||
+            seasonPosterName.startsWith('auto_') ||
+            seasonPosterName.startsWith('media_') ||
+            seasonPosterName.startsWith('season_');
           if (!episode.season_poster_path || seasonPosterIsAutomatic) {
             const seasonFolder = path.dirname(job.filePath);
             const sidecar = findSidecarArtwork(seasonFolder, 'season');
