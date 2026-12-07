@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inferMediaType } from '../src/libraries/libraryScanner.ts';
-import { findSidecarArtwork } from '../src/media/ffprobeService.ts';
+import { findMovieArtworkForFile, findSidecarArtwork } from '../src/media/ffprobeService.ts';
 import { initDatabase } from '../src/database/db.ts';
 
 test('poster images are treated as sidecar artwork, not independent media entries', () => {
@@ -28,6 +28,21 @@ test('sidecar artwork selection is case-insensitive and follows poster priority'
     assert.equal(findSidecarArtwork(root, 'movie'), path.join(root, 'POSTER.PNG'));
     assert.equal(findSidecarArtwork(root, 'series'), path.join(root, 'POSTER.PNG'));
     assert.equal(findSidecarArtwork(root, 'season'), path.join(root, 'POSTER.PNG'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('movie poster detection also matches an image sharing the movie filename', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-movie-artwork-'));
+  try {
+    const movie = path.join(root, 'Feature Film (2024).mkv');
+    const cover = path.join(root, 'Feature Film (2024).jpg');
+    fs.writeFileSync(movie, 'video fixture');
+    fs.writeFileSync(cover, 'cover fixture');
+    fs.writeFileSync(path.join(root, 'poster.jpg'), 'generic poster');
+
+    assert.equal(findMovieArtworkForFile(movie), cover);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
