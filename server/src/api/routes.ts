@@ -1844,6 +1844,10 @@ export function registerApiRoutes(
 
   app.post('/api/admin/remote-access/cloudflare/configure', { preHandler: requireAdmin }, async (req, reply) => {
     if (!remoteAccess) return reply.code(503).send({ error: 'El servicio de acceso remoto no está disponible en este servidor.' });
+    const remoteAddress = String(req.ip || '').toLowerCase().replace(/^::ffff:/, '');
+    if (remoteAddress !== '127.0.0.1' && remoteAddress !== '::1') {
+      return reply.code(403).send({ error: 'Por seguridad, configura o cambia el token desde el navegador del propio PC servidor: http://localhost:8787.' });
+    }
     const body = (req.body || {}) as { hostname?: string; token?: string };
     try {
       await remoteAccess.configure(body.hostname || '', body.token || '');
