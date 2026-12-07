@@ -1092,7 +1092,7 @@ export function registerApiRoutes(
 
     const seasons = db
       .prepare(
-        `SELECT se.*,
+        `SELECT se.id, se.series_id, se.season_number, se.title, se.overview,
                 COALESCE(NULLIF(se.poster_path, ''), (
                   SELECT m.thumbnail_path FROM Episodes ep
                   JOIN MediaFiles m ON m.id = ep.media_file_id
