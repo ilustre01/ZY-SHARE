@@ -41,6 +41,12 @@ export function buildThumbnailUrl(mediaId: number): string {
   return `/api/thumbnails/${mediaId}?${params.toString()}`;
 }
 
+export function buildPosterUrl(kind: 'series' | 'season' | 'movie', id: number): string {
+  const params = new URLSearchParams();
+  if (streamTicket) params.set('st', streamTicket);
+  return `/api/catalog/posters/${kind}/${id}?${params.toString()}`;
+}
+
 export function buildSubtitleUrl(mediaId: number, subIndex: number): string {
   const params = new URLSearchParams();
   if (streamTicket) params.set('st', streamTicket);
