@@ -59,7 +59,7 @@ export function SmartTvMode({ onExit, onPlayMedia, onOpenLiveTv }: SmartTvModePr
   }, [focusIdx, totalCount, onExit]);
 
   return (
-    <div className="min-h-screen bg-[#040711] text-slate-100 p-8 sm:p-12 flex flex-col gap-8">
+    <div className="min-h-[100dvh] bg-[#040711] text-slate-100 p-8 sm:p-12 flex flex-col gap-8">
       <header className="flex flex-wrap items-center justify-between gap-6">
         <div className="flex items-center gap-6">
           <ZyShareLogo size={42} subtitle="Modo Smart TV" />
