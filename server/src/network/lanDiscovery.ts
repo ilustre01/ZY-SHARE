@@ -92,9 +92,10 @@ export async function startLanDiscovery(options: LanDiscoveryOptions): Promise<L
       if (settled) return;
       settled = true;
       const bound = socket.address();
-      console.log(`[ZY SHARE] Descubrimiento LAN activo por UDP en el puerto ${bound.port}`);
+      const boundPort = typeof bound === 'string' ? discoveryPort : bound.port;
+      console.log(`[ZY SHARE] Descubrimiento LAN activo por UDP en el puerto ${boundPort}`);
       resolve({
-        port: bound.port,
+        port: boundPort,
         close: () => new Promise<void>((closeResolve) => {
           if (closed) {
             closeResolve();
