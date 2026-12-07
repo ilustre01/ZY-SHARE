@@ -33,6 +33,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy SDK Manager "tools" package no longer exists.
+          # Install only supported packages required by this project.
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          cmdline-tools-version: 'latest'
 
       - name: Build debug APK
         working-directory: android
@@ -41,7 +46,7 @@ jobs:
       - name: Verify APK
         run: |
           test -s android/app/build/outputs/apk/debug/app-debug.apk
-          $ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/aapt dump badging android/app/build/outputs/apk/debug/app-debug.apk | head -n 1
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk | head -n 1
 
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
