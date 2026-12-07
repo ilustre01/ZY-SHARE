@@ -459,8 +459,6 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
       }
       const thumbPath = await generateThumbnailForMedia(job.mediaId, job.filePath, job.mediaType, duration);
       if (thumbPath) {
-        const thumbName = path.basename(thumbPath);
-        const isAutomaticPoster = thumbName.startsWith('auto_');
         const currentMedia = db.prepare('SELECT thumbnail_path FROM MediaFiles WHERE id = ?').get(job.mediaId) as { thumbnail_path: string } | undefined;
         const hasManualMoviePoster = job.mediaType === 'movie' &&
           path.basename(String(currentMedia?.thumbnail_path || '')).startsWith('poster_movie_');
