@@ -55,6 +55,11 @@ class MainActivity : Activity() {
     private var localInput: EditText? = null
     private var remoteInput: EditText? = null
     private var status: TextView? = null
+    private var serverContainer: FrameLayout? = null
+    private var fullscreenCustomView: View? = null
+    private var fullscreenCustomViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var originalSystemUiVisibility = 0
+    private var originalWindowWasFullscreen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,10 +99,18 @@ class MainActivity : Activity() {
         }
         root.addView(glow, FrameLayout.LayoutParams(dp(330), dp(330), Gravity.CENTER))
 
+        val compactScreen = resources.configuration.screenHeightDp < 680
+        val introLogoSize = (resources.configuration.screenHeightDp * 0.36f)
+            .toInt().coerceIn(164, 286)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(24), dp(28), dp(24), dp(34))
+            setPadding(
+                dp(24),
+                dp(if (compactScreen) 12 else 28),
+                dp(24),
+                dp(if (compactScreen) 14 else 34)
+            )
         }
         val brand = TextView(this).apply {
             text = "ZY INTERTECHNOLOGY  •  MEDIA PLATFORM"
@@ -143,13 +156,13 @@ class MainActivity : Activity() {
             alpha = 0f
         }
         content.addView(brand, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(space(22))
-        content.addView(logo, LinearLayout.LayoutParams(dp(286), dp(286)))
-        content.addView(space(20))
+        content.addView(space(if (compactScreen) 10 else 22))
+        content.addView(logo, LinearLayout.LayoutParams(dp(introLogoSize), dp(introLogoSize)))
+        content.addView(space(if (compactScreen) 10 else 20))
         content.addView(headline, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(space(8))
         content.addView(caption, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(space(28))
+        content.addView(space(if (compactScreen) 14 else 28))
         content.addView(progress, LinearLayout.LayoutParams(dp(164), dp(3)))
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
@@ -596,6 +609,9 @@ class MainActivity : Activity() {
         }
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        view.settings.useWideViewPort = true
+        view.settings.loadWithOverviewMode = false
+        view.settings.textZoom = 100
         view.settings.mediaPlaybackRequiresUserGesture = false
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
@@ -604,6 +620,38 @@ class MainActivity : Activity() {
             override fun onProgressChanged(v: WebView, newProgress: Int) {
                 progress.progress = newProgress
                 progress.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
+            }
+
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                val host = serverContainer
+                if (host == null || fullscreenCustomView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+
+                originalSystemUiVisibility = window.decorView.systemUiVisibility
+                originalWindowWasFullscreen =
+                    (window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
+                fullscreenCustomView = view
+                fullscreenCustomViewCallback = callback
+                webView?.visibility = View.GONE
+                progress.visibility = View.GONE
+                host.addView(view, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                window.decorView.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            }
+
+            override fun onHideCustomView() {
+                leaveFullscreenCustomView(notifyWebView = false)
             }
         }
         view.webViewClient = object : WebViewClient() {
@@ -619,14 +667,38 @@ class MainActivity : Activity() {
                 return scheme != "http" && scheme != "https"
             }
         }
+        serverContainer = container
         container.addView(view, FrameLayout.LayoutParams(-1, -1))
         container.addView(progress, FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP))
         setContentView(container)
         view.loadUrl(base)
     }
 
+    private fun leaveFullscreenCustomView(notifyWebView: Boolean) {
+        val customView = fullscreenCustomView ?: return
+        val callback = fullscreenCustomViewCallback
+
+        serverContainer?.removeView(customView)
+        fullscreenCustomView = null
+        fullscreenCustomViewCallback = null
+        webView?.visibility = View.VISIBLE
+
+        if (originalWindowWasFullscreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+        window.decorView.systemUiVisibility = originalSystemUiVisibility
+
+        if (notifyWebView) callback?.onCustomViewHidden()
+    }
+
     @Deprecated("Deprecated in Android API")
     override fun onBackPressed() {
+        if (fullscreenCustomView != null) {
+            leaveFullscreenCustomView(notifyWebView = true)
+            return
+        }
         val view = webView
         if (view != null && view.canGoBack()) view.goBack()
         else if (view != null) showConnectionScreen()
@@ -634,6 +706,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (fullscreenCustomView != null) {
+            leaveFullscreenCustomView(notifyWebView = true)
+        }
+        serverContainer = null
         mainHandler.removeCallbacksAndMessages(null)
         webView?.destroy()
         executor.shutdownNow()
