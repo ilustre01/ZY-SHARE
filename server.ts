@@ -13,7 +13,7 @@ async function main() {
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '0.0.0.0';
 
-  const { app } = await createZyShareServer({ port, host });
+  const { app, remoteAccess } = await createZyShareServer({ port, host });
 
   // UDP discovery is an optional convenience. A bind error must not stop the
   // HTTP server or remove the existing manual-IP/Internet connection methods.
@@ -27,6 +27,16 @@ async function main() {
   }
 
   await app.listen({ port, host });
+
+  // Restore a previously configured remote tunnel after the local HTTP server
+  // is ready. A Cloudflare outage must not prevent local ZY SHARE from starting.
+  void remoteAccess.startIfEnabled().then((status) => {
+    if (status.enabled && status.state === 'error') {
+      console.warn('[ZY SHARE] Acceso remoto no pudo iniciarse:', status.lastError);
+    }
+  }).catch((error) => {
+    console.warn('[ZY SHARE] Error al restaurar el acceso remoto:', error);
+  });
   console.log(`ZY SHARE PRIVATE MEDIA SERVER activo en http://localhost:${port}`);
 }
 
