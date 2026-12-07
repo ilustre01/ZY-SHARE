@@ -250,6 +250,57 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló con código $LASTEXITCODE" }
           } finally { Pop-Location }
 
+      - name: Wrap installer with animated ZY SHARE launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outputDir = Join-Path $PWD 'dist\installer'
+          $core = Get-ChildItem -Path $outputDir -Filter 'ZY-SHARE-Setup-*-Windows-x64.exe' |
+            Where-Object { $_.Name -notlike '*-Core.exe' } |
+            Select-Object -First 1
+          if (-not $core) { throw 'No se encontró el instalador Inno Setup para integrarlo en el lanzador.' }
+
+          $corePath = Join-Path $outputDir ($core.BaseName + '-Core.exe')
+          Move-Item -LiteralPath $core.FullName -Destination $corePath -Force
+
+          $cscCandidates = @(
+            (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
+            (Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
+          )
+          $csc = $cscCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $csc) { throw 'No se encontró el compilador C# de .NET Framework para crear el lanzador animado.' }
+
+          $launcherSource = Join-Path $PWD 'installer\WindowsLauncher.cs'
+          $logoPng = Join-Path $PWD 'build\installer-assets\zy-share-icon.png'
+          $iconIco = Join-Path $PWD 'build\installer-assets\zy-share.ico'
+          $launcherPath = Join-Path $env:RUNNER_TEMP ($core.BaseName + '-Launcher.exe')
+          if (-not (Test-Path $launcherSource) -or -not (Test-Path $logoPng) -or -not (Test-Path $iconIco)) {
+            throw 'Faltan los recursos necesarios para compilar el lanzador premium.'
+          }
+
+          $arguments = @(
+            '/nologo',
+            '/target:winexe',
+            '/optimize+',
+            "/out:$launcherPath",
+            "/win32icon:$iconIco",
+            "/resource:$logoPng,ZYSHARELOGO",
+            "/resource:$corePath,ZYSHARESETUP",
+            '/reference:System.Windows.Forms.dll',
+            '/reference:System.Drawing.dll',
+            $launcherSource
+          )
+          & $csc @arguments
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $launcherPath)) {
+            throw "No se pudo compilar el lanzador animado (código $LASTEXITCODE)."
+          }
+
+          $finalPath = Join-Path $outputDir $core.Name
+          Move-Item -LiteralPath $launcherPath -Destination $finalPath -Force
+          Remove-Item -LiteralPath $corePath -Force
+          if ((Get-Item $finalPath).Length -lt 1MB) { throw 'El lanzador final es demasiado pequeño; puede faltar el instalador integrado.' }
+          Write-Host "Lanzador premium listo: $finalPath"
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
