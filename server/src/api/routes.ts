@@ -309,7 +309,9 @@ export function registerApiRoutes(
         .map((drive) => ({ name: drive, path: drive }));
       return { currentPath: 'Este equipo', parentPath: null, directories: drives };
     }
-    const fallbackRoot = envRoot ? path.resolve(envRoot) : os.homedir();
+    // On Linux/macOS the server-side picker starts at the filesystem root.
+    // When an explicit allowlisted media root exists, never browse outside it.
+    const fallbackRoot = envRoot ? path.resolve(envRoot) : path.parse(path.resolve('/')).root;
     const targetRaw = q.path?.trim() || fallbackRoot;
 
     let resolved: string;
