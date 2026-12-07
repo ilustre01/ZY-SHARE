@@ -280,7 +280,7 @@ class MainActivity : Activity() {
                     (broadcast ushr 24 and 0xff).toByte()
                 )
                 val address = InetAddress.getByAddress(bytes)
-                addresses[address.hostAddress ?: address.hostAddress.toString()] = address
+                address.hostAddress?.let { addresses[it] = address }
             }
         } catch (_: Exception) {
             // The limited broadcast below still provides a discovery attempt.
