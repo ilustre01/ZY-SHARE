@@ -49,6 +49,8 @@ export async function startLanDiscovery(options: LanDiscoveryOptions): Promise<L
   return new Promise((resolve) => {
     let listening = false;
     let settled = false;
+    let closed = false;
+    socket.once('close', () => { closed = true; });
 
     socket.on('message', (message, remote) => {
       if (!isLanAddress(remote.address)) return;
@@ -94,11 +96,12 @@ export async function startLanDiscovery(options: LanDiscoveryOptions): Promise<L
       resolve({
         port: bound.port,
         close: () => new Promise<void>((closeResolve) => {
-          if (!socket.listening) {
+          if (closed) {
             closeResolve();
             return;
           }
-          socket.close(() => closeResolve());
+          try { socket.close(() => closeResolve()); }
+          catch { closeResolve(); }
         }),
       });
     });
