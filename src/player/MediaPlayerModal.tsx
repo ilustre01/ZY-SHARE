@@ -390,7 +390,7 @@ export function MediaPlayerModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Reproductor: ${title}`}
-      className="fixed inset-0 z-50 bg-[#04060E]/95 backdrop-blur-md flex flex-col text-slate-100"
+      className="fixed top-0 left-0 right-0 h-[100dvh] z-50 bg-[#04060E]/95 backdrop-blur-md flex flex-col text-slate-100"
     >
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-white/10 bg-[#060913]/90">
