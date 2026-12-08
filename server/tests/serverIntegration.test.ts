@@ -265,7 +265,9 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     fs.copyFileSync(sampleMp4, path.join(comedyDir, 'Otra.Serie.S01E01.mp4'));
     const newShowScanResponse = await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
     assert.equal(newShowScanResponse.status, 200);
-    const newShowScan = await newShowScanResponse.json();
+    const newShowScanText = await newShowScanResponse.text();
+    assert.equal(newShowScanResponse.status, 200, newShowScanText);
+    const newShowScan = JSON.parse(newShowScanText) as { scan: { addedFiles: number } };
     assert.equal(newShowScan.scan.addedFiles, 1, 'the newly added episode must be found during the rescan');
     await waitForProbeQueue();
     const seriesAfterNewShow = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
