@@ -279,6 +279,12 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(JSON.stringify(subtitles), existing.id);
       const hasMetadata = existing.metadata_json && existing.metadata_json !== '{}';
+      const movieGenreRow = mediaType === 'movie'
+        ? db.prepare('SELECT genres_json FROM Movies WHERE media_file_id = ?').get(existing.id) as { genres_json: string } | undefined
+        : undefined;
+      const needsMovieGenreProbe = mediaType === 'movie' &&
+        !hasGenreEntries(movieGenreRow?.genres_json) &&
+        !hasCompletedGenreProbe(existing.metadata_json);
       const sidecar = mediaType === 'movie'
         ? findMovieArtworkForFile(fullPath)
         : mediaType === 'episode'
@@ -326,7 +332,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       }
 
       if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) ||
-          sidecarIsNewer || seriesArtworkIsNewer) {
+          needsMovieGenreProbe || sidecarIsNewer || seriesArtworkIsNewer) {
         enqueueProbe(db, existing.id, fullPath, mediaType);
       }
       continue;
@@ -383,6 +389,26 @@ function updateLibraryItemCount(db: DatabaseSync, libraryId: number): void {
   db.prepare(
     "UPDATE Libraries SET item_count = (SELECT COUNT(*) FROM MediaFiles m JOIN MediaSources s ON s.id = m.source_id WHERE m.library_id = Libraries.id AND s.is_active = 1 AND m.is_missing = 0), last_scan_at = datetime('now') WHERE id = ?"
   ).run(libraryId);
+}
+
+function hasGenreEntries(genresJson: string | undefined): boolean {
+  if (!genresJson) return false;
+  try {
+    const value: unknown = JSON.parse(genresJson);
+    return Array.isArray(value) && value.some((item) => typeof item === 'string' && item.trim().length > 0);
+  } catch {
+    return false;
+  }
+}
+
+function hasCompletedGenreProbe(metadataJson: string | undefined): boolean {
+  if (!metadataJson) return false;
+  try {
+    const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
+    return metadata.__zy_genres_checked === '1';
+  } catch {
+    return false;
+  }
 }
 
 function syncCatalogRecord(
@@ -487,8 +513,11 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             : info.height >= 1080 ? '1080p'
               : info.height >= 720 ? '720p'
                 : info.height > 0 ? String(info.height) + 'p' : '';
+          const storedMetadata = job.mediaType === 'movie'
+            ? { ...info.metadata, __zy_genres_checked: '1' }
+            : info.metadata;
           db.prepare("UPDATE MediaFiles SET duration_sec = ?, width = ?, height = ?, video_codec = ?, audio_codec = ?, bitrate = ?, container = ?, metadata_json = ?, updated_at = datetime('now') WHERE id = ?")
-            .run(info.durationSec, info.width, info.height, info.videoCodec, info.audioCodec, info.bitrate, info.container, JSON.stringify(info.metadata), job.mediaId);
+            .run(info.durationSec, info.width, info.height, info.videoCodec, info.audioCodec, info.bitrate, info.container, JSON.stringify(storedMetadata), job.mediaId);
           if (job.mediaType === 'movie') {
             const inferredGenres = inferMovieGenres(job.filePath, info.metadata);
             if (inferredGenres.length > 0) {
