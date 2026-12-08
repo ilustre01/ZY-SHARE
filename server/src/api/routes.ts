@@ -736,6 +736,7 @@ export function registerApiRoutes(
       return {
         continueWatching: [],
         recentlyAdded: [],
+        recentCatalogItems: [],
         mostPlayed: [],
         favorites: [],
         myList: [],
@@ -757,7 +758,7 @@ export function registerApiRoutes(
          LEFT JOIN Movies mv ON mv.media_file_id = m.id
          LEFT JOIN Episodes ep ON ep.media_file_id = m.id
          LEFT JOIN Series sr ON sr.id = ep.series_id
-         WHERE h.user_id = ? AND h.completed = 0 AND h.position_sec > 0 AND m.is_missing = 0 AND m.library_id IN (${placeholders})
+         WHERE h.user_id = ? AND h.completed = 0 AND h.position_sec > 0 AND m.is_missing = 0 AND m.media_type <> 'photo' AND m.library_id IN (${placeholders})
          ORDER BY h.last_played_at DESC
          LIMIT 12`
       )
@@ -778,7 +779,7 @@ export function registerApiRoutes(
            LEFT JOIN Movies mv ON mv.media_file_id = m.id
            LEFT JOIN Episodes ep ON ep.media_file_id = m.id
            LEFT JOIN Series sr ON sr.id = ep.series_id
-           WHERE m.is_missing = 0 AND l.show_recent = 1 AND m.library_id IN (${placeholders})
+           WHERE m.is_missing = 0 AND m.media_type IN ('music', 'video') AND l.show_recent = 1 AND m.library_id IN (${placeholders})
          )
          SELECT * FROM ranked_recent
          WHERE recent_rank <= 10
@@ -796,7 +797,7 @@ export function registerApiRoutes(
          LEFT JOIN Movies mv ON mv.media_file_id = m.id
          LEFT JOIN Episodes ep ON ep.media_file_id = m.id
          LEFT JOIN Series sr ON sr.id = ep.series_id
-         WHERE m.is_missing = 0 AND m.play_count > 0 AND m.library_id IN (${placeholders})
+         WHERE m.is_missing = 0 AND m.media_type <> 'photo' AND m.play_count > 0 AND m.library_id IN (${placeholders})
          ORDER BY m.play_count DESC
          LIMIT 12`
       )
@@ -821,7 +822,7 @@ export function registerApiRoutes(
          ORDER BY f.created_at DESC`
       )
       .all(user.id) as Array<Record<string, unknown>>)
-      .filter((item) => item.library_id == null || canAccessLibrary(user, Number(item.library_id)));
+      .filter((item) => item.media_type !== 'photo' && (item.library_id == null || canAccessLibrary(user, Number(item.library_id))));
 
     const myList = (db
       .prepare(
@@ -851,14 +852,46 @@ export function registerApiRoutes(
                 mv.id as movie_id, mv.title as movie_title, mv.year as movie_year, mv.genres_json
          FROM MediaFiles m
          LEFT JOIN Movies mv ON mv.media_file_id = m.id
-         WHERE m.is_missing = 0 AND m.library_id IN (${placeholders})
+         WHERE m.is_missing = 0 AND m.media_type <> 'photo' AND m.library_id IN (${placeholders})
            AND m.id NOT IN (SELECT COALESCE(media_file_id, -1) FROM PlaybackHistory WHERE user_id = ? AND completed = 1)
          ORDER BY m.play_count DESC, m.created_at DESC
          LIMIT 10`
       )
       .all(...allowedIds, user.id);
 
-    return { continueWatching, recentlyAdded, mostPlayed, favorites, myList, recommendations };
+    // One "recent" card per movie and per series. Series are sourced from
+    // the Series table, not Episodes, so adding another season or episode
+    // never duplicates an existing show or resets its original added date.
+    const recentCatalogItems = db.prepare(
+      `SELECT * FROM (
+         SELECT 'movie' AS item_type, mv.id AS item_id, m.id AS media_file_id,
+                mv.title AS title, mv.year AS year, mv.created_at AS added_at
+         FROM Movies mv
+         JOIN MediaFiles m ON m.id = mv.media_file_id
+         WHERE m.is_missing = 0 AND m.media_type = 'movie' AND m.library_id IN (${placeholders})
+
+         UNION ALL
+
+         SELECT 'series' AS item_type, sr.id AS item_id,
+                (SELECT ep.media_file_id
+                 FROM Episodes ep
+                 JOIN MediaFiles mf ON mf.id = ep.media_file_id
+                 WHERE ep.series_id = sr.id AND mf.is_missing = 0
+                 ORDER BY ep.season_number ASC, ep.episode_number ASC LIMIT 1) AS media_file_id,
+                sr.title AS title, sr.year AS year, sr.created_at AS added_at
+         FROM Series sr
+         WHERE sr.library_id IN (${placeholders})
+           AND EXISTS (
+             SELECT 1 FROM Episodes ep
+             JOIN MediaFiles mf ON mf.id = ep.media_file_id
+             WHERE ep.series_id = sr.id AND mf.is_missing = 0
+           )
+       )
+       ORDER BY datetime(added_at) DESC, item_type ASC, item_id DESC
+       LIMIT 25`
+    ).all(...allowedIds, ...allowedIds);
+
+    return { continueWatching, recentlyAdded, recentCatalogItems, mostPlayed, favorites, myList, recommendations };
   });
 
   app.get('/api/catalog/movies', { preHandler: requireAuth }, async (req) => {
