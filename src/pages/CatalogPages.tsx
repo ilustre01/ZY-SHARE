@@ -8,6 +8,7 @@ import {
   Video,
   Edit3,
   ChevronLeft,
+  ChevronRight,
   Search,
   FolderPlus,
   Folder,
