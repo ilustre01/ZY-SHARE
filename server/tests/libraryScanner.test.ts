@@ -133,7 +133,7 @@ test('sidecar subtitles match only their exact video stem and normalize language
     const tracks = findSidecarSubtitles(video, new Map([[root, names.map((name) => path.join(root, name))]]));
     assert.equal(tracks.length, 4);
     assert.deepEqual(tracks.map((track) => track.lang), ['', 'es', 'es', 'en']);
-    assert.ok(tracks.some((track) => track.label.includes('forced')));
+    assert.ok(tracks.some((track) => track.label.includes('FORCED')));
     assert.ok(tracks.every((track) => track.path.toLowerCase().endsWith('.srt') || track.path.toLowerCase().endsWith('.ass')));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
