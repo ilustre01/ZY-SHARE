@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inferMediaType, walkDirectory } from '../src/libraries/libraryScanner.ts';
+import { inferMediaType, scanLibrary, walkDirectory } from '../src/libraries/libraryScanner.ts';
+import { closeDatabase, initDatabase } from '../src/database/db.ts';
 
 test('recursive media discovery reads hundreds of media paths across 100+ nested folders', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-walk-large-'));
@@ -46,4 +47,70 @@ test('media classifier accepts commonly used FFmpeg audio and video containers',
   assert.equal(inferMediaType('Series', '.mkv'), 'episode');
   assert.equal(inferMediaType('Vídeos', '.wmv'), 'video');
   assert.equal(inferMediaType('Vídeos', '.3gp'), 'video');
+});
+
+test('full SQLite scan imports hundreds of songs and videos across 100+ folders and stays duplicate-free', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-scan-large-'));
+  const musicRoot = path.join(tempRoot, 'Music');
+  const videoRoot = path.join(tempRoot, 'Videos');
+  const musicCount = 105 * 7;
+  const videoCount = 105 * 2;
+  const db = initDatabase(':memory:');
+
+  const populate = (root: string, extension: string, filesPerFolder: number) => {
+    for (let folder = 0; folder < 105; folder += 1) {
+      const target = path.join(root, 'Artist_' + folder, 'Album_' + folder, 'Disc_01');
+      fs.mkdirSync(target, { recursive: true });
+      for (let item = 0; item < filesPerFolder; item += 1) {
+        fs.writeFileSync(path.join(target, 'Media_' + item + extension), Buffer.alloc(0));
+      }
+    }
+  };
+
+  try {
+    populate(musicRoot, '.mp3', 7);
+    populate(videoRoot, '.mp4', 2);
+
+    const musicLibraryId = Number(db.prepare(
+      'INSERT INTO Libraries (name, category, folder_path) VALUES (?, ?, ?)'
+    ).run('Stress Music', 'Música', musicRoot).lastInsertRowid);
+    const videoLibraryId = Number(db.prepare(
+      'INSERT INTO Libraries (name, category, folder_path) VALUES (?, ?, ?)'
+    ).run('Stress Videos', 'Vídeos', videoRoot).lastInsertRowid);
+
+    const musicScan = await scanLibrary(db, musicLibraryId, undefined, { queueMetadata: false });
+    const videoScan = await scanLibrary(db, videoLibraryId, undefined, { queueMetadata: false });
+
+    assert.equal(musicScan.status, 'completed');
+    assert.equal(videoScan.status, 'completed');
+    assert.equal(musicScan.foldersFound, 1 + 105 * 3);
+    assert.equal(videoScan.foldersFound, 1 + 105 * 3);
+    assert.equal(musicScan.filesDiscovered, musicCount);
+    assert.equal(videoScan.filesDiscovered, videoCount);
+    assert.equal(musicScan.addedFiles, musicCount);
+    assert.equal(videoScan.addedFiles, videoCount);
+    assert.equal(musicScan.processedFiles, musicCount);
+    assert.equal(videoScan.processedFiles, videoCount);
+    assert.equal(musicScan.pendingFiles, 0);
+    assert.equal(videoScan.pendingFiles, 0);
+
+    const musicRows = db.prepare(
+      'SELECT COUNT(*) AS count FROM MediaFiles WHERE library_id = ? AND media_type = ? AND is_missing = 0'
+    ).get(musicLibraryId, 'music') as { count: number };
+    const videoRows = db.prepare(
+      'SELECT COUNT(*) AS count FROM MediaFiles WHERE library_id = ? AND media_type = ? AND is_missing = 0'
+    ).get(videoLibraryId, 'video') as { count: number };
+    assert.equal(musicRows.count, musicCount);
+    assert.equal(videoRows.count, videoCount);
+
+    const repeatMusicScan = await scanLibrary(db, musicLibraryId, undefined, { queueMetadata: false });
+    const repeatVideoScan = await scanLibrary(db, videoLibraryId, undefined, { queueMetadata: false });
+    assert.equal(repeatMusicScan.addedFiles, 0, 'a repeated music scan must not insert duplicates');
+    assert.equal(repeatVideoScan.addedFiles, 0, 'a repeated video scan must not insert duplicates');
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM MediaFiles WHERE library_id = ?').get(musicLibraryId) as { count: number }).count, musicCount);
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM MediaFiles WHERE library_id = ?').get(videoLibraryId) as { count: number }).count, videoCount);
+  } finally {
+    closeDatabase(db);
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

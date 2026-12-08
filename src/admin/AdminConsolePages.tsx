@@ -198,6 +198,7 @@ export function AdminConsolePage({
             error?: string;
           }>;
         }>('/api/libraries');
+        if (stopped) return;
         const scan = (response.scans || []).find((item) => item.status === 'scanning' || item.status === 'partial');
         if (scan) {
           const percent = scan.progressPercent == null ? '' : ' · ' + scan.progressPercent + '%';

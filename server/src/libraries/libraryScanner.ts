@@ -198,7 +198,17 @@ function findSidecarSubtitles(
   return subs;
 }
 
-export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgress?: (p: ScanProgress) => void): Promise<ScanProgress> {
+export interface LibraryScanOptions {
+  /** Disable optional FFmpeg metadata/thumbnail jobs while keeping media indexing intact. */
+  queueMetadata?: boolean;
+}
+
+export async function scanLibrary(
+  db: DatabaseSync,
+  libraryId: number,
+  onProgress?: (p: ScanProgress) => void,
+  options: LibraryScanOptions = {},
+): Promise<ScanProgress> {
   const lib = db.prepare('SELECT id, name, category, folder_path FROM Libraries WHERE id = ?').get(libraryId) as LibraryRow | undefined;
   if (!lib) throw new Error('Biblioteca no encontrada');
   if (scanningLibraries.has(libraryId)) throw new Error('Ya hay un escaneo en curso para esta biblioteca');
@@ -234,7 +244,7 @@ export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgres
       const result = await scanSourceInternal(db, lib, source, (p) => {
         activeScans.set(libraryId, { ...p, libraryName: lib.name });
         onProgress?.({ ...p, libraryName: lib.name });
-      });
+      }, options);
       aggregate.scannedFiles += result.scannedFiles;
       aggregate.addedFiles += result.addedFiles;
       aggregate.updatedFiles += result.updatedFiles;
@@ -288,7 +298,13 @@ export async function scanLibrarySource(db: DatabaseSync, libraryId: number, sou
   }
 }
 
-async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: SourceRow, onProgress?: (p: ScanProgress) => void): Promise<ScanProgress> {
+async function scanSourceInternal(
+  db: DatabaseSync,
+  lib: LibraryRow,
+  source: SourceRow,
+  onProgress?: (p: ScanProgress) => void,
+  options: LibraryScanOptions = {},
+): Promise<ScanProgress> {
   const rootDir = normalizeMediaRoot(source.folder_path);
   const progress: ScanProgress = {
     libraryId: lib.id, libraryName: lib.name, sourceId: source.id, sourceName: source.name,
@@ -468,7 +484,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
 
       if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) ||
           needsMovieGenreProbe || needsSeriesGenreProbe || sidecarIsNewer || seriesArtworkIsNewer) {
-        enqueueProbe(db, existing.id, fullPath, mediaType);
+        if (options.queueMetadata !== false) enqueueProbe(db, existing.id, fullPath, mediaType);
       }
       continue;
     }
@@ -493,7 +509,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       seenIdForCurrentFile = existing.id;
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       progress.updatedFiles += 1;
-      enqueueProbe(db, existing.id, fullPath, mediaType);
+      if (options.queueMetadata !== false) enqueueProbe(db, existing.id, fullPath, mediaType);
     } else {
       const insertRes = db.prepare(
         'INSERT INTO MediaFiles (library_id, source_id, file_path, file_name, relative_path, media_type, extension, mime_type, size_bytes, subtitles_json, file_mtime_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -503,7 +519,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       seenIdForCurrentFile = mediaId;
       syncCatalogRecord(db, lib.id, mediaId, mediaType, fileName, relativePath, ext);
       progress.addedFiles += 1;
-      enqueueProbe(db, mediaId, fullPath, mediaType);
+      if (options.queueMetadata !== false) enqueueProbe(db, mediaId, fullPath, mediaType);
     }
     } catch (error) {
       if (seenIdForCurrentFile !== undefined) seenIds.delete(seenIdForCurrentFile);
