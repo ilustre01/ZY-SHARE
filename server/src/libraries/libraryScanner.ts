@@ -38,11 +38,19 @@ export interface ScanProgress {
   libraryName: string;
   sourceId?: number;
   sourceName?: string;
-  status: 'scanning' | 'completed' | 'error';
+  status: 'scanning' | 'completed' | 'partial' | 'error';
   scannedFiles: number;
   addedFiles: number;
   updatedFiles: number;
   missingFiles: number;
+  foldersFound?: number;
+  foldersScanned?: number;
+  filesDiscovered?: number;
+  processedFiles?: number;
+  pendingFiles?: number;
+  errorFiles?: number;
+  skippedFiles?: number;
+  progressPercent?: number | null;
   error?: string;
 }
 
@@ -52,6 +60,7 @@ interface SourceRow { id: number; library_id: number; name: string; folder_path:
 const activeScans = new Map<number, ScanProgress>();
 const scanningLibraries = new Set<number>();
 const probeQueue: Array<{ mediaId: number; filePath: string; mediaType: string }> = [];
+const activeProbeMediaIds = new Set<number>();
 let probeWorkerRunning = false;
 
 export function getActiveScanProgress(libraryId?: number): ScanProgress[] {
@@ -96,30 +105,67 @@ export function inferMediaType(libraryCategory: string, ext: string): string | n
   return null;
 }
 
-function walkDirectory(rootDir: string): string[] {
-  const results: string[] = [];
+export interface DirectoryWalkResult {
+  files: string[];
+  foldersFound: number;
+  foldersScanned: number;
+  errors: string[];
+}
+
+/**
+ * Iterative asynchronous directory traversal. A failed subdirectory is recorded
+ * instead of silently disappearing; callers can then avoid unsafe missing-file
+ * reconciliation for an incomplete walk.
+ */
+export async function walkDirectory(
+  rootDir: string,
+  onProgress?: (progress: Pick<DirectoryWalkResult, 'foldersFound' | 'foldersScanned'>) => void,
+): Promise<DirectoryWalkResult> {
+  const files: string[] = [];
+  const errors: string[] = [];
   const stack = [rootDir];
+  let foldersFound = 1;
+  let foldersScanned = 0;
+
   while (stack.length > 0) {
     const current = stack.pop()!;
     let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(current, { withFileTypes: true }); }
-    catch { continue; }
+    try {
+      entries = await fs.promises.readdir(current, { withFileTypes: true });
+      foldersScanned += 1;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(current + ': ' + message);
+      onProgress?.({ foldersFound, foldersScanned });
+      continue;
+    }
+
     for (const entry of entries) {
+      // Ignore hidden/system folders consistently with earlier releases.
       if (entry.name.startsWith('.')) continue;
       const full = path.join(current, entry.name);
-      if (entry.isDirectory()) stack.push(full);
-      else if (entry.isFile()) results.push(full);
+      if (entry.isDirectory()) {
+        foldersFound += 1;
+        stack.push(full);
+      } else if (entry.isFile()) {
+        files.push(full);
+      }
     }
-  }
-  return results;
-}
 
-function findSidecarSubtitles(videoPath: string, allFilesSet: Set<string>): Array<{ label: string; lang: string; path: string }> {
+    if (foldersScanned % 20 === 0) onProgress?.({ foldersFound, foldersScanned });
+  }
+
+  onProgress?.({ foldersFound, foldersScanned });
+  return { files, foldersFound, foldersScanned, errors };
+}
+function findSidecarSubtitles(
+  videoPath: string,
+  filesByDirectory: Map<string, string[]>,
+): Array<{ label: string; lang: string; path: string }> {
   const dir = path.dirname(videoPath);
   const base = path.basename(videoPath, path.extname(videoPath));
   const subs: Array<{ label: string; lang: string; path: string }> = [];
-  for (const candidate of allFilesSet) {
-    if (path.dirname(candidate) !== dir) continue;
+  for (const candidate of filesByDirectory.get(dir) || []) {
     const ext = path.extname(candidate).toLowerCase();
     if (!SUBTITLE_EXTS.has(ext)) continue;
     const subBase = path.basename(candidate, ext);
@@ -143,7 +189,7 @@ export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgres
   let sources = db.prepare('SELECT id, library_id, name, folder_path, is_active FROM MediaSources WHERE library_id = ? AND is_active = 1 ORDER BY id').all(libraryId) as unknown as SourceRow[];
   const registeredSourceCount = (db.prepare('SELECT COUNT(*) as cnt FROM MediaSources WHERE library_id = ?').get(libraryId) as { cnt: number }).cnt;
   if (registeredSourceCount > 0 && sources.length === 0) {
-    const emptyResult: ScanProgress = { libraryId, libraryName: lib.name, status: 'completed', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, error: 'La biblioteca no tiene fuentes activas.' };
+    const emptyResult: ScanProgress = { libraryId, libraryName: lib.name, status: 'error', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, foldersFound: 0, foldersScanned: 0, filesDiscovered: 0, processedFiles: 0, pendingFiles: 0, errorFiles: 1, skippedFiles: 0, progressPercent: null, error: 'La biblioteca no tiene fuentes activas.' };
     updateLibraryItemCount(db, libraryId);
     activeScans.set(libraryId, emptyResult);
     onProgress?.({ ...emptyResult });
@@ -159,10 +205,13 @@ export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgres
   }
 
   scanningLibraries.add(libraryId);
-  const aggregate: ScanProgress = { libraryId, libraryName: lib.name, status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0 };
+  const aggregate: ScanProgress = { libraryId, libraryName: lib.name, status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, foldersFound: 0, foldersScanned: 0, filesDiscovered: 0, processedFiles: 0, pendingFiles: 0, errorFiles: 0, skippedFiles: 0, progressPercent: null };
   activeScans.set(libraryId, aggregate);
   onProgress?.({ ...aggregate });
   const errors: string[] = [];
+  let failedSources = 0;
+  let partialSources = 0;
+  let unknownSourceTotals = false;
   try {
     for (const source of sources) {
       const result = await scanSourceInternal(db, lib, source, (p) => {
@@ -173,10 +222,23 @@ export async function scanLibrary(db: DatabaseSync, libraryId: number, onProgres
       aggregate.addedFiles += result.addedFiles;
       aggregate.updatedFiles += result.updatedFiles;
       aggregate.missingFiles += result.missingFiles;
-      if (result.status === 'error' && result.error) errors.push(source.name + ': ' + result.error);
+      aggregate.foldersFound = (aggregate.foldersFound || 0) + (result.foldersFound || 0);
+      aggregate.foldersScanned = (aggregate.foldersScanned || 0) + (result.foldersScanned || 0);
+      aggregate.filesDiscovered = (aggregate.filesDiscovered || 0) + (result.filesDiscovered || 0);
+      aggregate.processedFiles = (aggregate.processedFiles || 0) + (result.processedFiles || 0);
+      aggregate.pendingFiles = (aggregate.pendingFiles || 0) + (result.pendingFiles || 0);
+      aggregate.errorFiles = (aggregate.errorFiles || 0) + (result.errorFiles || 0);
+      aggregate.skippedFiles = (aggregate.skippedFiles || 0) + (result.skippedFiles || 0);
+      if (result.progressPercent === null) unknownSourceTotals = true;
+      if (result.status === 'error') failedSources += 1;
+      if (result.status === 'partial') partialSources += 1;
+      if (result.status === 'error' || result.status === 'partial') {
+        errors.push(source.name + ': ' + (result.error || 'Escaneo parcial'));
+      }
     }
     updateLibraryItemCount(db, libraryId);
-    aggregate.status = errors.length === sources.length ? 'error' : 'completed';
+    aggregate.status = failedSources === sources.length ? 'error' : (failedSources + partialSources > 0 ? 'partial' : 'completed');
+    aggregate.progressPercent = aggregate.pendingFiles || unknownSourceTotals ? null : 100;
     if (errors.length) aggregate.error = errors.join(' · ');
     activeScans.set(libraryId, { ...aggregate });
     onProgress?.({ ...aggregate });
@@ -214,6 +276,8 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
   const progress: ScanProgress = {
     libraryId: lib.id, libraryName: lib.name, sourceId: source.id, sourceName: source.name,
     status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0,
+    foldersFound: 0, foldersScanned: 0, filesDiscovered: 0, processedFiles: 0,
+    pendingFiles: 0, errorFiles: 0, skippedFiles: 0, progressPercent: null,
   };
   let rootAvailable = false;
   try { rootAvailable = fs.existsSync(rootDir) && fs.statSync(rootDir).isDirectory(); } catch { rootAvailable = false; }
@@ -221,13 +285,40 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     const message = 'La fuente no está disponible: ' + rootDir;
     db.prepare("UPDATE MediaSources SET is_available = 0, last_error = ?, updated_at = datetime('now') WHERE id = ?").run(message, source.id);
     progress.status = 'error';
+    progress.errorFiles = 1;
+    progress.progressPercent = null;
     progress.error = message;
     onProgress?.({ ...progress });
     return progress;
   }
 
-  const allFiles = walkDirectory(rootDir);
-  const allFilesSet = new Set(allFiles);
+  const walkResult = await walkDirectory(rootDir, (walkProgress) => {
+    progress.foldersFound = walkProgress.foldersFound;
+    progress.foldersScanned = walkProgress.foldersScanned;
+    onProgress?.({ ...progress });
+  });
+  const allFiles = walkResult.files;
+  const filesByDirectory = new Map<string, string[]>();
+  for (const file of allFiles) {
+    const directory = path.dirname(file);
+    const group = filesByDirectory.get(directory);
+    if (group) group.push(file);
+    else filesByDirectory.set(directory, [file]);
+  }
+  const mediaCandidates = allFiles.flatMap((filePath) => {
+    const extension = path.extname(filePath).toLowerCase();
+    const mediaType = inferMediaType(lib.category, extension);
+    return mediaType ? [{ filePath, ext: extension, mediaType }] : [];
+  });
+  progress.foldersFound = walkResult.foldersFound;
+  progress.foldersScanned = walkResult.foldersScanned;
+  progress.filesDiscovered = mediaCandidates.length;
+  progress.pendingFiles = mediaCandidates.length;
+  progress.errorFiles = walkResult.errors.length;
+  progress.progressPercent = mediaCandidates.length === 0 ? (walkResult.errors.length ? null : 100) : 0;
+  const errors = walkResult.errors.slice(0, 20);
+  onProgress?.({ ...progress });
+
   const existingRows = db.prepare(
     'SELECT id, file_path, relative_path, file_mtime_ms, size_bytes, is_missing, thumbnail_path, metadata_json, media_type FROM MediaFiles WHERE source_id = ?'
   ).all(source.id) as Array<{
@@ -237,19 +328,30 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
   const existingByPath = new Map(existingRows.map((r) => [normalizePathKey(r.file_path), r]));
   const seenIds = new Set<number>();
 
-  for (const fullPath of allFiles) {
-    const ext = path.extname(fullPath).toLowerCase();
-    const mediaType = inferMediaType(lib.category, ext);
-    if (!mediaType) continue;
+  for (const candidate of mediaCandidates) {
+    const fullPath = candidate.filePath;
+    const ext = candidate.ext;
+    const mediaType = candidate.mediaType;
+    let seenIdForCurrentFile: number | undefined;
+    try {
     let stat: fs.Stats;
-    try { stat = fs.statSync(fullPath); } catch { continue; }
+    try {
+      stat = await fs.promises.stat(fullPath);
+    } catch (error) {
+      const previous = existingByPath.get(normalizePathKey(fullPath));
+      if (previous) seenIds.add(previous.id);
+      progress.errorFiles = (progress.errorFiles || 0) + 1;
+      errors.push(fullPath + ': ' + (error instanceof Error ? error.message : String(error)));
+      continue;
+    }
 
+    db.exec('SAVEPOINT zy_scan_file');
     progress.scannedFiles += 1;
     const relativePath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
     const fileName = path.basename(fullPath);
     const mimeType = getMimeTypeForExt(ext);
     const subtitles = (mediaType === 'movie' || mediaType === 'episode' || mediaType === 'video')
-      ? findSidecarSubtitles(fullPath, allFilesSet) : [];
+      ? findSidecarSubtitles(fullPath, filesByDirectory) : [];
 
     let existing = existingByPath.get(normalizePathKey(fullPath));
     if (!existing) {
@@ -260,7 +362,10 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       if (globalMatch) {
         const mayReclaim = globalMatch.library_id === lib.id &&
           (globalMatch.source_id === null || globalMatch.source_id === source.id || globalMatch.owner_active === 0);
-        if (!mayReclaim) continue;
+        if (!mayReclaim) {
+          progress.skippedFiles = (progress.skippedFiles || 0) + 1;
+          continue;
+        }
         existing = db.prepare(
           'SELECT id, file_path, relative_path, file_mtime_ms, size_bytes, is_missing, thumbnail_path, metadata_json, media_type FROM MediaFiles WHERE id = ?'
         ).get(globalMatch.id) as typeof existing;
@@ -271,12 +376,16 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
         ? 'SELECT id FROM MediaFiles WHERE file_path = ? COLLATE NOCASE'
         : 'SELECT id FROM MediaFiles WHERE file_path = ?';
       const collision = db.prepare(collisionSql).get(fullPath) as { id: number } | undefined;
-      if (collision && collision.id !== existing.id) continue;
+      if (collision && collision.id !== existing.id) {
+        progress.skippedFiles = (progress.skippedFiles || 0) + 1;
+        continue;
+      }
     }
 
     if (existing && existing.file_mtime_ms === stat.mtimeMs && existing.size_bytes === stat.size &&
         existing.is_missing === 0 && existing.media_type === mediaType && existing.file_path === fullPath) {
       seenIds.add(existing.id);
+      seenIdForCurrentFile = existing.id;
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(JSON.stringify(subtitles), existing.id);
       const hasMetadata = existing.metadata_json && existing.metadata_json !== '{}';
@@ -362,6 +471,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
         "UPDATE MediaFiles SET library_id = ?, source_id = ?, file_path = ?, file_name = ?, relative_path = ?, media_type = ?, extension = ?, size_bytes = ?, file_mtime_ms = ?, mime_type = ?, subtitles_json = ?, is_missing = 0, updated_at = datetime('now') WHERE id = ?"
       ).run(lib.id, source.id, fullPath, fileName, relativePath, mediaType, ext, stat.size, stat.mtimeMs, mimeType, JSON.stringify(subtitles), existing.id);
       seenIds.add(existing.id);
+      seenIdForCurrentFile = existing.id;
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       progress.updatedFiles += 1;
       enqueueProbe(db, existing.id, fullPath, mediaType);
@@ -371,23 +481,56 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
       ).run(lib.id, source.id, fullPath, fileName, relativePath, mediaType, ext, mimeType, stat.size, JSON.stringify(subtitles), stat.mtimeMs);
       const mediaId = Number(insertRes.lastInsertRowid);
       seenIds.add(mediaId);
-      progress.addedFiles += 1;
+      seenIdForCurrentFile = mediaId;
       syncCatalogRecord(db, lib.id, mediaId, mediaType, fileName, relativePath, ext);
+      progress.addedFiles += 1;
       enqueueProbe(db, mediaId, fullPath, mediaType);
+    }
+    } catch (error) {
+      if (seenIdForCurrentFile !== undefined) seenIds.delete(seenIdForCurrentFile);
+      const previouslyIndexed = existingByPath.get(normalizePathKey(fullPath));
+      if (previouslyIndexed) seenIds.add(previouslyIndexed.id);
+      try {
+        db.exec("ROLLBACK TO SAVEPOINT zy_scan_file");
+        db.exec("RELEASE SAVEPOINT zy_scan_file");
+      } catch {
+        // A failed savepoint is isolated to this file; keep scanning the rest.
+      }
+      progress.errorFiles = (progress.errorFiles || 0) + 1;
+      errors.push(fullPath + ': ' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      try { db.exec('RELEASE SAVEPOINT zy_scan_file'); } catch { /* rolled back after a file-specific error */ }
+      progress.processedFiles = (progress.processedFiles || 0) + 1;
+      progress.pendingFiles = Math.max(0, mediaCandidates.length - (progress.processedFiles || 0));
+      progress.progressPercent = mediaCandidates.length === 0
+        ? 100
+        : Math.min(100, Math.round(((progress.processedFiles || 0) / mediaCandidates.length) * 100));
+      if ((progress.processedFiles || 0) % 20 === 0 || progress.pendingFiles === 0) {
+        onProgress?.({ ...progress });
+      }
     }
   }
 
-  for (const row of existingRows) {
-    if (!seenIds.has(row.id) && row.is_missing === 0) {
-      db.prepare("UPDATE MediaFiles SET is_missing = 1, updated_at = datetime('now') WHERE id = ?").run(row.id);
-      progress.missingFiles += 1;
+  // Only reconcile unseen rows when every folder could be enumerated.
+  // Otherwise an ACL/drive error could make thousands of valid files look deleted.
+  if (walkResult.errors.length === 0) {
+    for (const row of existingRows) {
+      if (!seenIds.has(row.id) && row.is_missing === 0) {
+        db.prepare("UPDATE MediaFiles SET is_missing = 1, updated_at = datetime('now') WHERE id = ?").run(row.id);
+        progress.missingFiles += 1;
+      }
     }
   }
 
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM MediaFiles WHERE source_id = ? AND is_missing = 0').get(source.id) as { cnt: number };
-  db.prepare("UPDATE MediaSources SET is_available = 1, item_count = ?, last_scan_at = datetime('now'), last_error = '', updated_at = datetime('now') WHERE id = ?")
-    .run(countRow.cnt, source.id);
-  progress.status = 'completed';
+  const scanHasErrors = (progress.errorFiles || 0) > 0 || errors.length > 0;
+  const errorSummary = errors.slice(0, 8).join(' · ');
+  db.prepare("UPDATE MediaSources SET is_available = 1, item_count = ?, last_scan_at = datetime('now'), last_error = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(countRow.cnt, errorSummary, source.id);
+  progress.status = scanHasErrors ? 'partial' : 'completed';
+  if (scanHasErrors) progress.error = errorSummary || (progress.errorFiles + ' incidencias durante el escaneo');
+  progress.pendingFiles = 0;
+  progress.progressPercent = walkResult.errors.length > 0 ? null : 100;
   onProgress?.({ ...progress });
   return progress;
 }
@@ -528,6 +671,7 @@ export async function waitForProbeQueue(): Promise<void> {
 }
 
 function enqueueProbe(db: DatabaseSync, mediaId: number, filePath: string, mediaType: string): void {
+  if (activeProbeMediaIds.has(mediaId) || probeQueue.some((job) => job.mediaId === mediaId)) return;
   probeQueue.push({ mediaId, filePath, mediaType });
   if (!probeWorkerRunning) void processProbeQueue(db);
 }
@@ -537,6 +681,11 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
   try {
     while (probeQueue.length > 0) {
       const job = probeQueue.shift()!;
+      activeProbeMediaIds.add(job.mediaId);
+      try {
+      // Ignore queued work for a media record rolled back after a per-file error.
+      const stillRegistered = db.prepare('SELECT 1 AS present FROM MediaFiles WHERE id = ?').get(job.mediaId);
+      if (!stillRegistered) continue;
       const agent = getSetting<string>(db, 'metadataAgent', 'local_ffprobe');
       let duration = 0;
       if (agent === 'local_ffprobe') {
@@ -672,8 +821,18 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
           }
         }
       }
+      } catch (error) {
+        // Bad media, a disappearing drive, or an FFmpeg failure must not stop
+        // metadata extraction for every later song/video in the queue.
+        console.error('[ZY SHARE] Error procesando metadatos de', job.filePath,
+          error instanceof Error ? error.message : String(error));
+      } finally {
+        activeProbeMediaIds.delete(job.mediaId);
+      }
     }
   } finally {
     probeWorkerRunning = false;
+    // Defensive restart: a job queued during worker shutdown must not remain stuck.
+    if (probeQueue.length > 0) void processProbeQueue(db);
   }
 }

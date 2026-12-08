@@ -173,6 +173,84 @@ export function AdminConsolePage({
     void loadSection();
   }, [section]);
 
+  async function withScanProgress<T>(label: string, operation: () => Promise<T>): Promise<T> {
+    let stopped = false;
+    let polling = false;
+    setUploadProgress(label + ' · Preparando el escaneo…');
+
+    const refreshProgress = async () => {
+      if (stopped || polling) return;
+      polling = true;
+      try {
+        const response = await apiFetch<{
+          scans: Array<{
+            libraryName: string;
+            sourceName?: string;
+            status: string;
+            foldersFound?: number;
+            foldersScanned?: number;
+            filesDiscovered?: number;
+            processedFiles?: number;
+            pendingFiles?: number;
+            errorFiles?: number;
+            skippedFiles?: number;
+            progressPercent?: number | null;
+            error?: string;
+          }>;
+        }>('/api/libraries');
+        const scan = (response.scans || []).find((item) => item.status === 'scanning' || item.status === 'partial');
+        if (scan) {
+          const percent = scan.progressPercent == null ? '' : ' · ' + scan.progressPercent + '%';
+          setUploadProgress(
+            (scan.libraryName || label) +
+            (scan.sourceName ? ' / ' + scan.sourceName : '') +
+            ' · Carpetas: ' + (scan.foldersScanned || 0) + '/' + (scan.foldersFound || 0) +
+            ' · Archivos detectados: ' + (scan.filesDiscovered || 0) +
+            ' · Procesados: ' + (scan.processedFiles || 0) +
+            ' · Pendientes: ' + (scan.pendingFiles || 0) +
+            ' · Omitidos: ' + (scan.skippedFiles || 0) +
+            ' · Errores: ' + (scan.errorFiles || 0) + percent +
+            (scan.error ? ' · ' + scan.error : '')
+          );
+        }
+      } catch {
+        // The operation itself remains authoritative; a transient progress
+        // polling failure must not cancel the scan.
+      } finally {
+        polling = false;
+      }
+    };
+
+    void refreshProgress();
+    const timer = window.setInterval(() => { void refreshProgress(); }, 650);
+    try {
+      return await operation();
+    } finally {
+      stopped = true;
+      window.clearInterval(timer);
+      setUploadProgress('');
+    }
+  }
+
+  function formatScanSummary(scan: {
+    scannedFiles: number;
+    filesDiscovered?: number;
+    addedFiles: number;
+    updatedFiles: number;
+    missingFiles?: number;
+    skippedFiles?: number;
+    errorFiles?: number;
+    status?: string;
+    error?: string;
+  }): string {
+    return (scan.filesDiscovered ?? scan.scannedFiles) + ' detectados, ' +
+      scan.addedFiles + ' nuevos, ' + scan.updatedFiles + ' actualizados, ' +
+      (scan.missingFiles || 0) + ' ausentes, ' + (scan.skippedFiles || 0) +
+      ' omitidos y ' + (scan.errorFiles || 0) + ' errores' +
+      (scan.status === 'partial' ? ' · Escaneo parcial' : '') +
+      (scan.error ? ' · ' + scan.error : '');
+  }
+
   async function browseFolder(targetPath = '', target: 'library' | 'source' = 'library') {
     try {
       const res = await apiFetch<{
@@ -191,7 +269,10 @@ export function AdminConsolePage({
     setError('');
     setFeedback('');
     try {
-      const res = await apiFetch<{ scan: { addedFiles: number; scannedFiles: number }; reusedLibrary?: boolean }>('/api/libraries', {
+      const res = await withScanProgress('Escaneando ' + libName, () => apiFetch<{
+        scan: { addedFiles: number; scannedFiles: number; filesDiscovered?: number; updatedFiles: number; missingFiles?: number; skippedFiles?: number; errorFiles?: number; status?: string; error?: string };
+        reusedLibrary?: boolean;
+      }>('/api/libraries', {
         method: 'POST',
         body: JSON.stringify({
           name: libName,
@@ -200,11 +281,11 @@ export function AdminConsolePage({
           createIfMissing: libCreateIfMissing,
           isPrivate: libIsPrivate,
         }),
-      });
+      }));
       setFeedback(
-        res.reusedLibrary
-          ? `Fuente añadida a la biblioteca "${libName}" (${res.scan.addedFiles} archivos nuevos de ${res.scan.scannedFiles}).`
-          : `Biblioteca "${libName}" creada y escaneada (${res.scan.addedFiles} archivos nuevos de ${res.scan.scannedFiles}).`
+        (res.reusedLibrary
+          ? `Fuente añadida a la biblioteca "${libName}". `
+          : `Biblioteca "${libName}" creada. `) + formatScanSummary(res.scan)
       );
       setLibName('');
       setLibPath('');
@@ -242,11 +323,10 @@ export function AdminConsolePage({
       const scanEndpoint = sourceId
         ? `/api/libraries/${libraryId}/sources/${sourceId}/scan`
         : `/api/libraries/${libraryId}/scan`;
-      const scan = await apiFetch<{ scan: { addedFiles: number; updatedFiles: number; scannedFiles: number } }>(
-        scanEndpoint,
-        { method: 'POST' }
-      );
-      setFeedback(`${uploaded} archivos subidos. Escaneo: ${scan.scan.addedFiles} nuevos y ${scan.scan.updatedFiles} actualizados.`);
+      const scan = await withScanProgress('Actualizando biblioteca', () => apiFetch<{
+        scan: { addedFiles: number; updatedFiles: number; scannedFiles: number; filesDiscovered?: number; missingFiles?: number; skippedFiles?: number; errorFiles?: number; status?: string; error?: string };
+      }>(scanEndpoint, { method: 'POST' }));
+      setFeedback(`${uploaded} archivos subidos. ` + formatScanSummary(scan.scan));
       if (failures.length) setError(`No se pudieron subir ${failures.length} archivos: ${failures.slice(0, 3).join(' · ')}`);
       await loadSection();
     } catch (err) {
@@ -262,11 +342,13 @@ export function AdminConsolePage({
       return;
     }
     try {
-      const result = await apiFetch<{ source: LibrarySourceRecord; scan: { addedFiles: number; scannedFiles: number } }>(
-        '/api/libraries/' + libraryId + '/sources',
-        { method: 'POST', body: JSON.stringify({ folderPath: sourceAddPath }) }
-      );
-      setFeedback('Fuente "' + result.source.name + '" añadida: ' + result.scan.addedFiles + ' archivos nuevos.');
+      const result = await withScanProgress('Escaneando nueva fuente', () => apiFetch<{
+        source: LibrarySourceRecord;
+        scan: { addedFiles: number; scannedFiles: number; filesDiscovered?: number; updatedFiles: number; missingFiles?: number; skippedFiles?: number; errorFiles?: number; status?: string; error?: string };
+      }>('/api/libraries/' + libraryId + '/sources', {
+        method: 'POST', body: JSON.stringify({ folderPath: sourceAddPath }),
+      }));
+      setFeedback('Fuente "' + result.source.name + '" añadida. ' + formatScanSummary(result.scan));
       setSourceAddLibraryId(null);
       setSourceAddPath('');
       await loadSection();
@@ -281,11 +363,13 @@ export function AdminConsolePage({
       return;
     }
     try {
-      const result = await apiFetch<{ source: LibrarySourceRecord; scan: { addedFiles: number; updatedFiles: number } }>(
-        '/api/libraries/' + libraryId + '/sources/' + sourceId,
-        { method: 'PATCH', body: JSON.stringify({ folderPath: editingSourcePath }) }
-      );
-      setFeedback('Ruta de "' + result.source.name + '" actualizada. ' + result.scan.updatedFiles + ' archivos reconciliados.');
+      const result = await withScanProgress('Reconciliando fuente', () => apiFetch<{
+        source: LibrarySourceRecord;
+        scan: { addedFiles: number; updatedFiles: number; scannedFiles: number; filesDiscovered?: number; missingFiles?: number; skippedFiles?: number; errorFiles?: number; status?: string; error?: string };
+      }>('/api/libraries/' + libraryId + '/sources/' + sourceId, {
+        method: 'PATCH', body: JSON.stringify({ folderPath: editingSourcePath }),
+      }));
+      setFeedback('Ruta de "' + result.source.name + '" actualizada. ' + formatScanSummary(result.scan));
       setEditingSourceId(null);
       setEditingSourcePath('');
       await loadSection();
@@ -296,13 +380,13 @@ export function AdminConsolePage({
 
   async function handleScanLibrarySource(libraryId: number, sourceId: number) {
     try {
-      const result = await apiFetch<{ scan: { scannedFiles: number; addedFiles: number; updatedFiles: number; missingFiles: number; status: string; error?: string } }>(
-        '/api/libraries/' + libraryId + '/sources/' + sourceId + '/scan',
-        { method: 'POST' }
-      );
+      const result = await withScanProgress('Escaneando fuente', () => apiFetch<{ scan: {
+        scannedFiles: number; filesDiscovered?: number; addedFiles: number; updatedFiles: number;
+        missingFiles: number; skippedFiles?: number; errorFiles?: number; status: string; error?: string;
+      } }>('/api/libraries/' + libraryId + '/sources/' + sourceId + '/scan', { method: 'POST' }));
       setFeedback(result.scan.status === 'error'
         ? 'La fuente no está disponible. Se conservaron sus registros. ' + (result.scan.error || '')
-        : 'Fuente escaneada: ' + result.scan.scannedFiles + ' revisados, ' + result.scan.addedFiles + ' nuevos, ' + result.scan.updatedFiles + ' actualizados y ' + result.scan.missingFiles + ' ausentes.');
+        : 'Fuente escaneada: ' + formatScanSummary(result.scan));
       await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo escanear la fuente');
@@ -311,11 +395,13 @@ export function AdminConsolePage({
 
   async function handleReactivateLibrarySource(libraryId: number, source: LibrarySourceRecord) {
     try {
-      await apiFetch('/api/libraries/' + libraryId + '/sources', {
+      const result = await withScanProgress('Reactivando y conciliando fuente', () => apiFetch<{
+        scan: { scannedFiles: number; filesDiscovered?: number; addedFiles: number; updatedFiles: number; missingFiles?: number; skippedFiles?: number; errorFiles?: number; status?: string; error?: string };
+      }>('/api/libraries/' + libraryId + '/sources', {
         method: 'POST',
         body: JSON.stringify({ folderPath: source.folder_path }),
-      });
-      setFeedback('Fuente "' + source.name + '" reactivada y reconciliada con sus registros anteriores.');
+      }));
+      setFeedback('Fuente "' + source.name + '" reactivada. ' + formatScanSummary(result.scan));
       await loadSection();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo reactivar la fuente');

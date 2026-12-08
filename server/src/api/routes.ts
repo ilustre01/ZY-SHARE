@@ -1178,11 +1178,63 @@ export function registerApiRoutes(
   app.get('/api/catalog/media', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
     const q = (req.query as { type?: string; libraryId?: string; q?: string; page?: string; limit?: string });
-    const limit = Math.min(200, Math.max(1, Number(q.limit) || 60));
-    const offset = (Math.max(1, Number(q.page) || 1) - 1) * limit;
-    const search = (q.q || '').trim().toLowerCase();
+    const requestedLimit = Number(q.limit);
+    const limit = Number.isFinite(requestedLimit) ? Math.min(200, Math.max(1, Math.floor(requestedLimit))) : 60;
+    const requestedPage = Number(q.page);
+    const page = Number.isFinite(requestedPage) ? Math.max(1, Math.floor(requestedPage)) : 1;
+    const offset = (page - 1) * limit;
+    const search = (q.q || '').trim().toLocaleLowerCase();
 
-    const rows = db
+    // Apply permissions and filters in SQLite before pagination. The former
+    // implementation loaded every MediaFiles row, filtered in JavaScript and
+    // only then sliced 200 results, which made each page expensive at scale.
+    const allLibraries = db.prepare('SELECT id FROM Libraries').all() as Array<{ id: number }>;
+    const allowedIds = allLibraries
+      .map((library) => library.id)
+      .filter((libraryId) => canAccessLibrary(user, libraryId));
+    if (allowedIds.length === 0) return { total: 0, items: [] };
+
+    const placeholders = allowedIds.map(() => '?').join(',');
+    const where: string[] = [
+      'm.is_missing = 0',
+      `m.library_id IN (${placeholders})`,
+    ];
+    const whereParams: Array<string | number> = [...allowedIds];
+
+    if (q.type && q.type !== 'all') {
+      where.push('m.media_type = ?');
+      whereParams.push(q.type);
+    }
+
+    if (q.libraryId) {
+      const libraryId = Number(q.libraryId);
+      if (!Number.isSafeInteger(libraryId) || !allowedIds.includes(libraryId)) {
+        return { total: 0, items: [] };
+      }
+      where.push('m.library_id = ?');
+      whereParams.push(libraryId);
+    }
+
+    if (search) {
+      const like = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+      where.push(`(
+        LOWER(m.file_name) LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(mv.title, '')) LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(sr.title, '')) LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(ep.title, '')) LIKE ? ESCAPE '\\'
+      )`);
+      whereParams.push(like, like, like, like);
+    }
+
+    const from = `FROM MediaFiles m
+      JOIN Libraries l ON l.id = m.library_id
+      LEFT JOIN Movies mv ON mv.media_file_id = m.id
+      LEFT JOIN Episodes ep ON ep.media_file_id = m.id
+      LEFT JOIN Series sr ON sr.id = ep.series_id
+      WHERE ${where.join(' AND ')}`;
+
+    const totalRow = db.prepare('SELECT COUNT(*) AS total ' + from).get(...whereParams) as { total: number };
+    const items = db
       .prepare(
         `SELECT m.*, l.name as library_name, l.category as library_category,
                 mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
@@ -1190,31 +1242,13 @@ export function registerApiRoutes(
                 (SELECT position_sec FROM PlaybackHistory h WHERE h.user_id = ? AND h.media_file_id = m.id ORDER BY h.last_played_at DESC LIMIT 1) as position_sec,
                 (SELECT 1 FROM Favorites f WHERE f.user_id = ? AND f.target_type = 'media' AND f.target_id = m.id) as is_favorite,
                 (SELECT 1 FROM MyList ml WHERE ml.user_id = ? AND ml.target_type = 'media' AND ml.target_id = m.id) as in_my_list
-         FROM MediaFiles m
-         JOIN Libraries l ON l.id = m.library_id
-         LEFT JOIN Movies mv ON mv.media_file_id = m.id
-         LEFT JOIN Episodes ep ON ep.media_file_id = m.id
-         LEFT JOIN Series sr ON sr.id = ep.series_id
-         WHERE m.is_missing = 0
-         ORDER BY m.created_at DESC`
+         ${from}
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT ? OFFSET ?`
       )
-      .all(user.id, user.id, user.id) as Array<Record<string, unknown>>;
+      .all(user.id, user.id, user.id, ...whereParams, limit, offset);
 
-    const filtered = rows.filter((r) => {
-      if (!canAccessLibrary(user, Number(r.library_id))) return false;
-      if (q.type && q.type !== 'all' && r.media_type !== q.type) return false;
-      if (q.libraryId && Number(r.library_id) !== Number(q.libraryId)) return false;
-      if (search) {
-        const hay = `${r.file_name} ${r.movie_title || ''} ${r.series_title || ''} ${r.episode_title || ''}`.toLowerCase();
-        if (!hay.includes(search)) return false;
-      }
-      return true;
-    });
-
-    return {
-      total: filtered.length,
-      items: filtered.slice(offset, offset + limit),
-    };
+    return { total: Number(totalRow.total) || 0, items };
   });
 
   app.get('/api/catalog/media/:id', { preHandler: requireAuth }, async (req, reply) => {

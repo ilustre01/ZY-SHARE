@@ -147,6 +147,24 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     ], { encoding: 'utf8' }));
     assert.ok(audioProbe.streams.some((stream: { codec_name?: string }) => stream.codec_name === 'mp3'));
 
+    // Catalogue pagination must expose every registered track without stopping
+    // at the first page, while keeping a stable, duplicate-free order.
+    fs.copyFileSync(sampleFlac, path.join(musicDir, 'Segundo.Audio.flac'));
+    const rescanMusic = await fetch(`${baseUrl}/api/libraries/${musicLibrary.library.id}/scan`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    assert.equal(rescanMusic.status, 200);
+    const musicPageOne = await fetch(`${baseUrl}/api/catalog/media?type=music&limit=1&page=1`, { headers }).then((r) => r.json());
+    const musicPageTwo = await fetch(`${baseUrl}/api/catalog/media?type=music&limit=1&page=2`, { headers }).then((r) => r.json());
+    assert.equal(musicPageOne.total, 2);
+    assert.equal(musicPageTwo.total, 2);
+    assert.equal(musicPageOne.items.length, 1);
+    assert.equal(musicPageTwo.items.length, 1);
+    assert.notEqual(musicPageOne.items[0].id, musicPageTwo.items[0].id,
+      'different pages must not repeat the same media row');
+
     // 9. Test SRT -> WebVTT subtitle conversion endpoint
     const subRes = await fetch(
       `${baseUrl}/api/media/${mediaId}/subtitles/0?st=${encodeURIComponent(setupRes.streamTicket)}`

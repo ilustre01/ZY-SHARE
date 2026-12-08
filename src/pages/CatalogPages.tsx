@@ -241,8 +241,28 @@ export function CatalogPage({
         setSeriesList(res.series);
       } else {
         const typeParam = section === 'music' ? 'music' : section === 'photos' ? 'photo' : 'video';
-        const res = await apiFetch<{ items: MediaItem[] }>(`/api/catalog/media?type=${typeParam}&limit=200`);
-        setMediaItems(res.items);
+        const pageSize = 200;
+        const firstPage = await apiFetch<{ items: MediaItem[]; total: number }>(
+          `/api/catalog/media?type=${typeParam}&limit=${pageSize}&page=1`
+        );
+        const allItems = [...firstPage.items];
+        const expectedTotal = Math.max(0, Number(firstPage.total) || allItems.length);
+        for (let page = 2; allItems.length < expectedTotal; page += 1) {
+          const nextPage = await apiFetch<{ items: MediaItem[]; total: number }>(
+            `/api/catalog/media?type=${typeParam}&limit=${pageSize}&page=${page}`
+          );
+          if (nextPage.items.length === 0) {
+            throw new Error(`El catálogo devolvió ${allItems.length} de ${expectedTotal} elementos. Vuelve a cargar la biblioteca.`);
+          }
+          allItems.push(...nextPage.items);
+        }
+        // A rescan during pagination can shift page boundaries; deduplicate by
+        // the stable MediaFiles ID before committing the completed catalogue.
+        const uniqueItems = [...new Map(allItems.map((item) => [item.id, item])).values()];
+        if (uniqueItems.length < expectedTotal) {
+          throw new Error(`Carga incompleta del catálogo: ${uniqueItems.length} de ${expectedTotal} elementos.`);
+        }
+        setMediaItems(uniqueItems);
       }
     } finally {
       setLoading(false);
@@ -728,22 +748,22 @@ export function CatalogPage({
             <p className="text-xs text-slate-500 dark:text-slate-400">{filteredMovies.length} películas</p>
             <div className="flex items-center gap-2">
               <button type="button" aria-label="Películas anteriores"
-                onClick={() => movieCarouselRef.current?.scrollBy({ left: -(movieCarouselRef.current?.clientWidth || 0), behavior: 'smooth' })}
+                onClick={() => movieCarouselRef.current?.scrollBy({ top: -(movieCarouselRef.current?.clientHeight || 0), behavior: 'smooth' })}
                 className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button type="button" aria-label="Películas siguientes"
-                onClick={() => movieCarouselRef.current?.scrollBy({ left: movieCarouselRef.current?.clientWidth || 0, behavior: 'smooth' })}
+                onClick={() => movieCarouselRef.current?.scrollBy({ top: movieCarouselRef.current?.clientHeight || 0, behavior: 'smooth' })}
                 className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           </div>
-          <div ref={movieCarouselRef} className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div ref={movieCarouselRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 max-h-[75vh] overflow-y-auto scroll-smooth pb-3 pr-1 [scrollbar-width:thin]">
           {filteredMovies.map((mv) => (
             <div
               key={mv.id}
-              className="min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] snap-start sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
+              className="min-w-0 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
             >
               <button
                 type="button"
@@ -853,20 +873,20 @@ export function CatalogPage({
             <p className="text-xs text-slate-500 dark:text-slate-400">{filteredSeries.length} series</p>
             <div className="flex items-center gap-2">
               <button type="button" aria-label="Series anteriores"
-                onClick={() => seriesCarouselRef.current?.scrollBy({ left: -(seriesCarouselRef.current?.clientWidth || 0), behavior: 'smooth' })}
+                onClick={() => seriesCarouselRef.current?.scrollBy({ top: -(seriesCarouselRef.current?.clientHeight || 0), behavior: 'smooth' })}
                 className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button type="button" aria-label="Series siguientes"
-                onClick={() => seriesCarouselRef.current?.scrollBy({ left: seriesCarouselRef.current?.clientWidth || 0, behavior: 'smooth' })}
+                onClick={() => seriesCarouselRef.current?.scrollBy({ top: seriesCarouselRef.current?.clientHeight || 0, behavior: 'smooth' })}
                 className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           </div>
-          <div ref={seriesCarouselRef} className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div ref={seriesCarouselRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 max-h-[75vh] overflow-y-auto scroll-smooth pb-3 pr-1 [scrollbar-width:thin]">
           {filteredSeries.map((sr) => (
-            <article key={sr.id} className="min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] snap-start sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+            <article key={sr.id} className="min-w-0 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
               <button type="button" onClick={() => openSeriesDetail(sr.id)} className="w-full text-left">
                 <div className="relative aspect-[2/3] bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950 flex items-center justify-center overflow-hidden">
                   {sr.poster_path ? (
