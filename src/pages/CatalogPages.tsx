@@ -18,6 +18,7 @@ import { apiFetch, buildMediaStreamUrl, buildPosterUrl, buildThumbnailUrl } from
 import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecord } from '../types/zy';
 import { formatBytes, formatDuration } from '../utils/formatters';
 import { MOVIE_GENRES, parseMovieGenres } from '../../shared/movieGenres.ts';
+import { SERIES_GENRES, parseSeriesGenres } from '../../shared/seriesGenres.ts';
 
 interface CatalogPageProps {
   section: 'movies' | 'series' | 'music' | 'photos' | 'videos';
@@ -122,6 +123,8 @@ export function CatalogPage({
   const [editingMovie, setEditingMovie] = useState<MovieRecord | null>(null);
   const [localFilter, setLocalFilter] = useState('');
   const [selectedMovieGenre, setSelectedMovieGenre] = useState('Todas');
+  const [selectedSeriesGenre, setSelectedSeriesGenre] = useState('Todas');
+  const [editingSeries, setEditingSeries] = useState<SeriesRecord | null>(null);
   const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks'>('albums');
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -129,6 +132,8 @@ export function CatalogPage({
   const [posterStatus, setPosterStatus] = useState('');
   const musicGroupHistoryRef = useRef(false);
   const seriesDetailHistoryRef = useRef(false);
+  const movieCarouselRef = useRef<HTMLDivElement>(null);
+  const seriesCarouselRef = useRef<HTMLDivElement>(null);
 
   const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
 
@@ -247,6 +252,7 @@ export function CatalogPage({
     setSelectedSeries(null);
     setSelectedMusicGroup(null);
     setSelectedMovieGenre('Todas');
+    setSelectedSeriesGenre('Todas');
     void loadSectionData();
     if (section === 'music') void loadFavoriteAlbumKeys();
     const refreshFavorites = () => {
@@ -344,6 +350,27 @@ export function CatalogPage({
     });
     setEditingMovie(null);
     void loadSectionData();
+  }
+
+  async function saveSeriesMetadata(e: FormEvent) {
+    e.preventDefault();
+    if (!editingSeries) return;
+    await apiFetch(`/api/catalog/series/${editingSeries.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        title: editingSeries.title,
+        overview: editingSeries.overview,
+        year: editingSeries.year,
+        genres: parseSeriesGenres(editingSeries.genres_json),
+      }),
+    });
+    const editedId = editingSeries.id;
+    setEditingSeries(null);
+    await loadSectionData();
+    if (selectedSeries?.series.id === editedId) {
+      const refreshed = await apiFetch<NonNullable<typeof selectedSeries>>(`/api/catalog/series/${editedId}`);
+      setSelectedSeries(refreshed);
+    }
   }
 
   const sectionMeta: Record<typeof section, { title: string; emptyTitle: string; emptyHint: string }> = {
@@ -524,9 +551,22 @@ export function CatalogPage({
       .some((movieGenre) => movieGenre.toLocaleLowerCase() === genre.toLocaleLowerCase())).length,
   }));
   const unclassifiedMovieCount = movies.filter((movie) => parseMovieGenres(movie.genres_json).length === 0).length;
-  const filteredSeries = seriesList.filter((s) =>
-    !effectiveQuery || s.title.toLowerCase().includes(effectiveQuery)
-  );
+  const filteredSeries = seriesList.filter((series) => {
+    const genres = parseSeriesGenres(series.genres_json);
+    const matchesQuery = !effectiveQuery ||
+      [series.title, ...genres].join(' ').toLowerCase().includes(effectiveQuery);
+    const matchesGenre = selectedSeriesGenre === 'Todas' ||
+      (selectedSeriesGenre === 'Sin categoría'
+        ? genres.length === 0
+        : genres.some((genre) => genre.toLocaleLowerCase() === selectedSeriesGenre.toLocaleLowerCase()));
+    return matchesQuery && matchesGenre;
+  });
+  const seriesGenreCounts = SERIES_GENRES.map((genre) => ({
+    genre,
+    count: seriesList.filter((series) => parseSeriesGenres(series.genres_json)
+      .some((seriesGenre) => seriesGenre.toLocaleLowerCase() === genre.toLocaleLowerCase())).length,
+  }));
+  const unclassifiedSeriesCount = seriesList.filter((series) => parseSeriesGenres(series.genres_json).length === 0).length;
   const filteredMedia = mediaItems.filter((item) => {
     if (!effectiveQuery) return true;
     const tags = readAudioMetadata(item);
@@ -552,7 +592,7 @@ export function CatalogPage({
 
   const isEmpty =
     (section === 'movies' && movies.length === 0) ||
-    (section === 'series' && filteredSeries.length === 0) ||
+    (section === 'series' && seriesList.length === 0) ||
     (section !== 'movies' && section !== 'series' && filteredMedia.length === 0);
 
   return (
@@ -575,6 +615,37 @@ export function CatalogPage({
 
       {posterStatus && (
         <p role="status" className="text-xs text-blue-600 dark:text-blue-300">{posterStatus}</p>
+      )}
+
+      {section === 'series' && seriesList.length > 0 && (
+        <section className="space-y-3" aria-label="Categorías de series">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Explorar por género</p>
+            <p className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{filteredSeries.length} de {seriesList.length} series</p>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
+            {[
+              { genre: 'Todas', count: seriesList.length },
+              ...seriesGenreCounts,
+              { genre: 'Sin categoría', count: unclassifiedSeriesCount },
+            ].map(({ genre, count }) => (
+              <button key={genre} type="button" aria-pressed={selectedSeriesGenre === genre}
+                onClick={() => setSelectedSeriesGenre(genre)}
+                className={'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors ' + (
+                  selectedSeriesGenre === genre
+                    ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-blue-400 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300'
+                )}>
+                <span>{genre}</span>
+                <span className={'rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ' + (
+                  selectedSeriesGenre === genre
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                )}>{count}</span>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
       {section === 'movies' && movies.length > 0 && (
@@ -649,13 +720,29 @@ export function CatalogPage({
         </div>
       )}
 
-      {/* Movies Grid */}
+      {/* Movies carousel: 5 cards on desktop, touch-scrollable on smaller screens */}
       {section === 'movies' && filteredMovies.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">{filteredMovies.length} películas</p>
+            <div className="flex items-center gap-2">
+              <button type="button" aria-label="Películas anteriores"
+                onClick={() => movieCarouselRef.current?.scrollBy({ left: -(movieCarouselRef.current?.clientWidth || 0), behavior: 'smooth' })}
+                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button type="button" aria-label="Películas siguientes"
+                onClick={() => movieCarouselRef.current?.scrollBy({ left: movieCarouselRef.current?.clientWidth || 0, behavior: 'smooth' })}
+                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <div ref={movieCarouselRef} className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {filteredMovies.map((mv) => (
             <div
               key={mv.id}
-              className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
+              className="min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] snap-start sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
             >
               <button
                 type="button"
@@ -680,7 +767,7 @@ export function CatalogPage({
                   </span>
                 </div>
               </button>
-              <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+              <div className="p-3 flex-1 flex flex-col justify-between gap-2">
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <h2 className="font-semibold text-sm text-slate-900 dark:text-white line-clamp-1">{mv.title}</h2>
@@ -745,14 +832,40 @@ export function CatalogPage({
               </div>
             </div>
           ))}
+          </div>
+        </section>
+      )}
+
+      {section === 'series' && seriesList.length > 0 && filteredSeries.length === 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-[#0B1120]">
+          <Tv2 className="mx-auto mb-3 h-8 w-8 text-slate-400" />
+          <p className="text-sm font-semibold text-slate-800 dark:text-white">No hay series en esta categoría</p>
+          <button type="button" onClick={() => { setSelectedSeriesGenre('Todas'); setLocalFilter(''); }}
+            className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700">Ver todas las series</button>
         </div>
       )}
 
-      {/* Series Grid */}
+      {/* Series carousel */}
       {section === 'series' && filteredSeries.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">{filteredSeries.length} series</p>
+            <div className="flex items-center gap-2">
+              <button type="button" aria-label="Series anteriores"
+                onClick={() => seriesCarouselRef.current?.scrollBy({ left: -(seriesCarouselRef.current?.clientWidth || 0), behavior: 'smooth' })}
+                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button type="button" aria-label="Series siguientes"
+                onClick={() => seriesCarouselRef.current?.scrollBy({ left: seriesCarouselRef.current?.clientWidth || 0, behavior: 'smooth' })}
+                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <div ref={seriesCarouselRef} className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {filteredSeries.map((sr) => (
-            <article key={sr.id} className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+            <article key={sr.id} className="min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] snap-start sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
               <button type="button" onClick={() => openSeriesDetail(sr.id)} className="w-full text-left">
                 <div className="relative aspect-[2/3] bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950 flex items-center justify-center overflow-hidden">
                   {sr.poster_path ? (
@@ -764,16 +877,31 @@ export function CatalogPage({
                 <div className="p-3 space-y-2">
                   <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">{sr.title}</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{sr.season_count} temporadas · {sr.episode_count} episodios</p>
+                  <div className="flex flex-wrap gap-1">
+                    {parseSeriesGenres(sr.genres_json).slice(0, 2).map((genre) => (
+                      <span key={genre} className="rounded-full border border-blue-200/70 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">{genre}</span>
+                    ))}
+                    {parseSeriesGenres(sr.genres_json).length === 0 && (
+                      <span className="rounded-full border border-slate-200 px-2 py-0.5 text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-400">Sin categoría</span>
+                    )}
+                  </div>
                 </div>
               </button>
-              <div className="px-4 pb-3 flex justify-end">
-                <button type="button" onClick={() => void toggleFavorite('series', sr.id)} aria-label={sr.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg ' + (sr.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+              <div className="px-3 pb-3 flex items-center justify-between">
+                {isAdmin ? (
+                  <button type="button" onClick={() => setEditingSeries(sr)} aria-label={`Editar metadatos de ${sr.title}`}
+                    className="rounded-lg p-2 text-slate-400 hover:text-blue-500">
+                    <Edit3 className="h-4 w-4" />
+                  </button>
+                ) : <span />}
+                <button type="button" onClick={() => void toggleFavorite('series', sr.id) aria-label={sr.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg ' + (sr.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
                   <Heart className={'w-4 h-4 ' + (sr.is_favorite ? 'fill-current' : '')} />
                 </button>
               </div>
             </article>
           ))}
-        </div>
+          </div>
+        </section>
       )}
 
       {/* Music: albums, folders and tracks */}
@@ -993,6 +1121,60 @@ export function CatalogPage({
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {editingSeries && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form onSubmit={saveSeriesMetadata}
+            className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120]">
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">Editar serie y categorías</h2>
+            <div>
+              <label htmlFor="sr-title" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">Título</label>
+              <input id="sr-title" required value={editingSeries.title}
+                onChange={(event) => setEditingSeries({ ...editingSeries, title: event.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-[#060913]" />
+            </div>
+            <div>
+              <label htmlFor="sr-year" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">Año</label>
+              <input id="sr-year" type="number" value={editingSeries.year ?? ''}
+                onChange={(event) => setEditingSeries({ ...editingSeries, year: event.target.value ? Number(event.target.value) : null })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-[#060913]" />
+            </div>
+            <div>
+              <label htmlFor="sr-overview" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">Sinopsis</label>
+              <textarea id="sr-overview" rows={3} value={editingSeries.overview}
+                onChange={(event) => setEditingSeries({ ...editingSeries, overview: event.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-[#060913]" />
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-400">Categorías</p>
+              <div className="grid max-h-44 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-3 dark:border-slate-700 sm:grid-cols-3">
+                {SERIES_GENRES.map((genre) => {
+                  const selectedGenres = parseSeriesGenres(editingSeries.genres_json);
+                  return (
+                    <label key={genre} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <input type="checkbox" checked={selectedGenres.includes(genre)}
+                        onChange={() => {
+                          const nextGenres = selectedGenres.includes(genre)
+                            ? selectedGenres.filter((item) => item !== genre)
+                            : [...selectedGenres, genre];
+                          setEditingSeries({ ...editingSeries, genres_json: JSON.stringify(nextGenres) });
+                        }}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+                      <span>{genre}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">Las series sin metadatos quedan en «Sin categoría» hasta que puedas asignarles una.</p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingSeries(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-700">Cancelar</button>
+              <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Guardar cambios</button>
+            </div>
+          </form>
         </div>
       )}
 
