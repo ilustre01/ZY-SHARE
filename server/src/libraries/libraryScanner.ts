@@ -14,21 +14,38 @@ import { parseEpisodeFilename, parseMovieFilename } from './filenameParser.ts';
 import { inferMovieGenres } from './genreClassifier.ts';
 import { inferSeriesGenres } from './seriesGenreClassifier.ts';
 
-const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts']);
-const AUDIO_EXTS = new Set(['.mp3', '.flac', '.wav', '.aac', '.ogg', '.oga', '.m4a', '.m4b', '.opus', '.wma', '.aif', '.aiff', '.alac', '.ape', '.dsf', '.dff', '.amr', '.3gp', '.mka']);
+const VIDEO_EXTS = new Set([
+  '.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts', '.mts',
+  '.mpg', '.mpeg', '.mpe', '.mpv', '.m2v', '.wmv', '.flv', '.f4v', '.vob',
+  '.ogv', '.3gp', '.3g2', '.asf', '.divx', '.mxf', '.m2t',
+]);
+const AUDIO_EXTS = new Set([
+  '.mp3', '.flac', '.wav', '.aac', '.ogg', '.oga', '.m4a', '.m4b', '.opus',
+  '.wma', '.aif', '.aiff', '.alac', '.ape', '.dsf', '.dff', '.amr', '.mka',
+  '.mp2', '.ac3', '.eac3', '.dts', '.m4p', '.wv', '.tta', '.tak', '.caf',
+]);
 const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp']);
 const SUBTITLE_EXTS = new Set(['.vtt', '.srt']);
 
 const MIME_MAP: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
   '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.mov': 'video/quicktime',
-  '.ts': 'video/mp2t', '.m2ts': 'video/mp2t', '.mp3': 'audio/mpeg',
+  '.ts': 'video/mp2t', '.m2ts': 'video/mp2t', '.mts': 'video/mp2t',
+  '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg', '.mpe': 'video/mpeg',
+  '.mpv': 'video/mpeg', '.m2v': 'video/mpeg', '.wmv': 'video/x-ms-wmv',
+  '.flv': 'video/x-flv', '.f4v': 'video/mp4', '.vob': 'video/dvd',
+  '.ogv': 'video/ogg', '.3gp': 'video/3gpp', '.3g2': 'video/3gpp2',
+  '.asf': 'video/x-ms-asf', '.divx': 'video/divx', '.mxf': 'application/mxf',
+  '.m2t': 'video/mp2t', '.mp3': 'audio/mpeg',
   '.flac': 'audio/flac', '.wav': 'audio/wav', '.aac': 'audio/aac',
   '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.opus': 'audio/opus',
   '.oga': 'audio/ogg', '.wma': 'audio/x-ms-wma', '.aif': 'audio/aiff',
   '.aiff': 'audio/aiff', '.alac': 'audio/mp4', '.ape': 'audio/ape',
   '.dsf': 'audio/dsf', '.dff': 'audio/dff', '.m4b': 'audio/mp4',
-  '.amr': 'audio/amr', '.3gp': 'audio/3gpp', '.mka': 'audio/x-matroska',
+  '.amr': 'audio/amr', '.mka': 'audio/x-matroska', '.mp2': 'audio/mpeg',
+  '.ac3': 'audio/ac3', '.eac3': 'audio/eac3', '.dts': 'audio/vnd.dts',
+  '.m4p': 'audio/mp4', '.wv': 'audio/wavpack', '.tta': 'audio/x-tta',
+  '.tak': 'audio/x-tak', '.caf': 'audio/x-caf',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp',
 };
@@ -298,12 +315,14 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     onProgress?.({ ...progress });
   });
   const allFiles = walkResult.files;
-  const filesByDirectory = new Map<string, string[]>();
+  const subtitleFilesByDirectory = new Map<string, string[]>();
   for (const file of allFiles) {
+    const extension = path.extname(file).toLowerCase();
+    if (!SUBTITLE_EXTS.has(extension)) continue;
     const directory = path.dirname(file);
-    const group = filesByDirectory.get(directory);
+    const group = subtitleFilesByDirectory.get(directory);
     if (group) group.push(file);
-    else filesByDirectory.set(directory, [file]);
+    else subtitleFilesByDirectory.set(directory, [file]);
   }
   const mediaCandidates = allFiles.flatMap((filePath) => {
     const extension = path.extname(filePath).toLowerCase();
@@ -351,7 +370,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     const fileName = path.basename(fullPath);
     const mimeType = getMimeTypeForExt(ext);
     const subtitles = (mediaType === 'movie' || mediaType === 'episode' || mediaType === 'video')
-      ? findSidecarSubtitles(fullPath, filesByDirectory) : [];
+      ? findSidecarSubtitles(fullPath, subtitleFilesByDirectory) : [];
 
     let existing = existingByPath.get(normalizePathKey(fullPath));
     if (!existing) {

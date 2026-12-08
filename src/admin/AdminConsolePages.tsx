@@ -908,10 +908,14 @@ export function AdminConsolePage({
                         </button>
                       )}
                       <button type="button" onClick={async () => {
-                        const result = await apiFetch<{ scan: { addedFiles: number; scannedFiles: number; status?: string; error?: string } }>(
-                          '/api/libraries/' + lib.id + '/scan', { method: 'POST' }
-                        );
-                        setFeedback('Escaneo de biblioteca: ' + result.scan.scannedFiles + ' revisados y ' + result.scan.addedFiles + ' nuevos. ' + (result.scan.error || ''));
+                        const result = await withScanProgress('Escaneando ' + lib.name, () => apiFetch<{
+                          scan: {
+                            addedFiles: number; scannedFiles: number; filesDiscovered?: number;
+                            updatedFiles: number; missingFiles?: number; skippedFiles?: number;
+                            errorFiles?: number; status?: string; error?: string;
+                          };
+                        }>('/api/libraries/' + lib.id + '/scan', { method: 'POST' }));
+                        setFeedback('Escaneo de biblioteca "' + lib.name + '": ' + formatScanSummary(result.scan));
                         await loadSection();
                       }} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-xs font-medium">
                         <RefreshCw className="w-3.5 h-3.5" /> Escanear todas

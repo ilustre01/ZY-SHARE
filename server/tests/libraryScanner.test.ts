@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { walkDirectory } from '../src/libraries/libraryScanner.ts';
+import { inferMediaType, walkDirectory } from '../src/libraries/libraryScanner.ts';
 
 test('recursive media discovery reads hundreds of media paths across 100+ nested folders', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-walk-large-'));
@@ -37,4 +37,13 @@ test('recursive media discovery reads hundreds of media paths across 100+ nested
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('media classifier accepts commonly used FFmpeg audio and video containers', () => {
+  assert.equal(inferMediaType('Música', '.ac3'), 'music');
+  assert.equal(inferMediaType('Música', '.mka'), 'music');
+  assert.equal(inferMediaType('Películas', '.mpeg'), 'movie');
+  assert.equal(inferMediaType('Series', '.mkv'), 'episode');
+  assert.equal(inferMediaType('Vídeos', '.wmv'), 'video');
+  assert.equal(inferMediaType('Vídeos', '.3gp'), 'video');
 });
