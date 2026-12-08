@@ -139,12 +139,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   const recentByCategory = new Map<string, MediaItem[]>();
   for (const item of data?.recentlyAdded || []) {
     if (item.media_type !== 'music' && item.media_type !== 'video') continue;
-    const category = item.library_category || (
-      item.media_type === 'music' ? 'Música' :
-      item.media_type === 'episode' ? 'Series' :
-      item.media_type === 'movie' ? 'Películas' :
-      item.media_type === 'video' ? 'Vídeos' : 'Otros'
-    );
+    const category = item.library_category || (item.media_type === 'music' ? 'Música' : 'Vídeos');
     const group = recentByCategory.get(category) || [];
     group.push(item);
     recentByCategory.set(category, group);
