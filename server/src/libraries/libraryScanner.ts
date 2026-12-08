@@ -11,6 +11,7 @@ import {
   probeMediaFile,
 } from '../media/ffprobeService.ts';
 import { parseEpisodeFilename, parseMovieFilename } from './filenameParser.ts';
+import { inferMovieGenres } from './genreClassifier.ts';
 
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts']);
 const AUDIO_EXTS = new Set(['.mp3', '.flac', '.wav', '.aac', '.ogg', '.oga', '.m4a', '.m4b', '.opus', '.wma', '.aif', '.aiff', '.alac', '.ape', '.dsf', '.dff', '.amr', '.3gp', '.mka']);
@@ -275,7 +276,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
     if (existing && existing.file_mtime_ms === stat.mtimeMs && existing.size_bytes === stat.size &&
         existing.is_missing === 0 && existing.media_type === mediaType && existing.file_path === fullPath) {
       seenIds.add(existing.id);
-      syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext);
+      syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       db.prepare('UPDATE MediaFiles SET subtitles_json = ? WHERE id = ?').run(JSON.stringify(subtitles), existing.id);
       const hasMetadata = existing.metadata_json && existing.metadata_json !== '{}';
       const sidecar = mediaType === 'movie'
@@ -348,7 +349,7 @@ async function scanSourceInternal(db: DatabaseSync, lib: LibraryRow, source: Sou
         "UPDATE MediaFiles SET library_id = ?, source_id = ?, file_path = ?, file_name = ?, relative_path = ?, media_type = ?, extension = ?, size_bytes = ?, file_mtime_ms = ?, mime_type = ?, subtitles_json = ?, is_missing = 0, updated_at = datetime('now') WHERE id = ?"
       ).run(lib.id, source.id, fullPath, fileName, relativePath, mediaType, ext, stat.size, stat.mtimeMs, mimeType, JSON.stringify(subtitles), existing.id);
       seenIds.add(existing.id);
-      syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext);
+      syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       progress.updatedFiles += 1;
       enqueueProbe(db, existing.id, fullPath, mediaType);
     } else {
@@ -384,11 +385,35 @@ function updateLibraryItemCount(db: DatabaseSync, libraryId: number): void {
   ).run(libraryId);
 }
 
-function syncCatalogRecord(db: DatabaseSync, libraryId: number, mediaFileId: number, mediaType: string, fileName: string, relativePath: string, ext: string): void {
+function syncCatalogRecord(
+  db: DatabaseSync,
+  libraryId: number,
+  mediaFileId: number,
+  mediaType: string,
+  fileName: string,
+  relativePath: string,
+  ext: string,
+  metadataJson?: string,
+): void {
   if (mediaType === 'movie') {
     const parsed = parseMovieFilename(fileName);
-    db.prepare('INSERT OR IGNORE INTO Movies (media_file_id, title, original_title, year, format) VALUES (?, ?, ?, ?, ?)')
-      .run(mediaFileId, parsed.title, parsed.title, parsed.year, ext.slice(1).toUpperCase());
+    let metadata: Record<string, string> = {};
+    if (metadataJson) {
+      try {
+        metadata = JSON.parse(metadataJson) as Record<string, string>;
+      } catch {
+        metadata = {};
+      }
+    }
+    // New files are classified after FFprobe reads their embedded tags.
+    // Existing catalog rows can be backfilled immediately from stored tags or folder labels.
+    const inferredGenres = metadataJson ? inferMovieGenres(relativePath, metadata) : [];
+    db.prepare('INSERT OR IGNORE INTO Movies (media_file_id, title, original_title, year, format, genres_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(mediaFileId, parsed.title, parsed.title, parsed.year, ext.slice(1).toUpperCase(), JSON.stringify(inferredGenres));
+    if (inferredGenres.length > 0) {
+      db.prepare("UPDATE Movies SET genres_json = ? WHERE media_file_id = ? AND (genres_json IS NULL OR trim(genres_json) = '' OR genres_json = '[]')")
+        .run(JSON.stringify(inferredGenres), mediaFileId);
+    }
     return;
   }
   if (mediaType === 'episode') {
@@ -464,6 +489,13 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
                 : info.height > 0 ? String(info.height) + 'p' : '';
           db.prepare("UPDATE MediaFiles SET duration_sec = ?, width = ?, height = ?, video_codec = ?, audio_codec = ?, bitrate = ?, container = ?, metadata_json = ?, updated_at = datetime('now') WHERE id = ?")
             .run(info.durationSec, info.width, info.height, info.videoCodec, info.audioCodec, info.bitrate, info.container, JSON.stringify(info.metadata), job.mediaId);
+          if (job.mediaType === 'movie') {
+            const inferredGenres = inferMovieGenres(job.filePath, info.metadata);
+            if (inferredGenres.length > 0) {
+              db.prepare("UPDATE Movies SET genres_json = ? WHERE media_file_id = ? AND (genres_json IS NULL OR trim(genres_json) = '' OR genres_json = '[]')")
+                .run(JSON.stringify(inferredGenres), job.mediaId);
+            }
+          }
           db.prepare('UPDATE Movies SET duration_sec = ?, resolution = ? WHERE media_file_id = ?').run(info.durationSec, resolution, job.mediaId);
           db.prepare('UPDATE Episodes SET duration_sec = ? WHERE media_file_id = ?').run(info.durationSec, job.mediaId);
         }
