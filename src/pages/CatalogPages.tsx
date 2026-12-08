@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { apiFetch, buildMediaStreamUrl, buildPosterUrl, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecord } from '../types/zy';
-import { formatBytes, formatDuration, parseGenres } from '../utils/formatters';
+import { formatBytes, formatDuration } from '../utils/formatters';
+import { MOVIE_GENRES, parseMovieGenres } from '../../shared/movieGenres.ts';
 
 interface CatalogPageProps {
   section: 'movies' | 'series' | 'music' | 'photos' | 'videos';
@@ -120,6 +121,7 @@ export function CatalogPage({
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [editingMovie, setEditingMovie] = useState<MovieRecord | null>(null);
   const [localFilter, setLocalFilter] = useState('');
+  const [selectedMovieGenre, setSelectedMovieGenre] = useState('Todas');
   const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks'>('albums');
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -244,6 +246,7 @@ export function CatalogPage({
   useEffect(() => {
     setSelectedSeries(null);
     setSelectedMusicGroup(null);
+    setSelectedMovieGenre('Todas');
     void loadSectionData();
     if (section === 'music') void loadFavoriteAlbumKeys();
     const refreshFavorites = () => {
@@ -336,7 +339,7 @@ export function CatalogPage({
         overview: editingMovie.overview,
         year: editingMovie.year,
         rating: editingMovie.rating,
-        genres: parseGenres(editingMovie.genres_json),
+        genres: parseMovieGenres(editingMovie.genres_json),
       }),
     });
     setEditingMovie(null);
@@ -505,9 +508,22 @@ export function CatalogPage({
     );
   }
 
-  const filteredMovies = movies.filter((m) =>
-    !effectiveQuery || m.title.toLowerCase().includes(effectiveQuery)
-  );
+  const filteredMovies = movies.filter((movie) => {
+    const genres = parseMovieGenres(movie.genres_json);
+    const matchesQuery = !effectiveQuery ||
+      [movie.title, ...genres].join(' ').toLowerCase().includes(effectiveQuery);
+    const matchesGenre = selectedMovieGenre === 'Todas' ||
+      (selectedMovieGenre === 'Sin clasificar'
+        ? genres.length === 0
+        : genres.some((genre) => genre.toLocaleLowerCase() === selectedMovieGenre.toLocaleLowerCase()));
+    return matchesQuery && matchesGenre;
+  });
+  const movieGenreCounts = MOVIE_GENRES.map((genre) => ({
+    genre,
+    count: movies.filter((movie) => parseMovieGenres(movie.genres_json)
+      .some((movieGenre) => movieGenre.toLocaleLowerCase() === genre.toLocaleLowerCase())).length,
+  }));
+  const unclassifiedMovieCount = movies.filter((movie) => parseMovieGenres(movie.genres_json).length === 0).length;
   const filteredSeries = seriesList.filter((s) =>
     !effectiveQuery || s.title.toLowerCase().includes(effectiveQuery)
   );
@@ -535,7 +551,7 @@ export function CatalogPage({
       : selectedMusicAlbumOrFolder?.tracks || [];
 
   const isEmpty =
-    (section === 'movies' && filteredMovies.length === 0) ||
+    (section === 'movies' && movies.length === 0) ||
     (section === 'series' && filteredSeries.length === 0) ||
     (section !== 'movies' && section !== 'series' && filteredMedia.length === 0);
 
@@ -561,6 +577,45 @@ export function CatalogPage({
         <p role="status" className="text-xs text-blue-600 dark:text-blue-300">{posterStatus}</p>
       )}
 
+      {section === 'movies' && movies.length > 0 && (
+        <section className="space-y-3" aria-label="Categorías de películas">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Explorar por género
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {filteredMovies.length} de {movies.length} películas
+            </p>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
+            {[
+              { genre: 'Todas', count: movies.length },
+              ...movieGenreCounts,
+              { genre: 'Sin clasificar', count: unclassifiedMovieCount },
+            ].map(({ genre, count }) => (
+              <button
+                key={genre}
+                type="button"
+                aria-pressed={selectedMovieGenre === genre}
+                onClick={() => setSelectedMovieGenre(genre)}
+                className={'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors ' + (
+                  selectedMovieGenre === genre
+                    ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-blue-400 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300'
+                )}
+              >
+                <span>{genre}</span>
+                <span className={'rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ' + (
+                  selectedMovieGenre === genre
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                )}>{count}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {isEmpty && (
         <div className="p-10 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] text-center space-y-3">
           <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -579,6 +634,18 @@ export function CatalogPage({
               <span>Ir a Bibliotecas</span>
             </button>
           )}
+        </div>
+      )}
+
+      {section === 'movies' && movies.length > 0 && filteredMovies.length === 0 && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-8 text-center">
+          <Film className="mx-auto mb-3 h-8 w-8 text-slate-400" />
+          <p className="text-sm font-semibold text-slate-800 dark:text-white">No hay películas con estos filtros</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Prueba otra categoría o limpia la búsqueda.</p>
+          <button type="button" onClick={() => { setSelectedMovieGenre('Todas'); setLocalFilter(''); }}
+            className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+            Ver todas las películas
+          </button>
         </div>
       )}
 
@@ -650,6 +717,18 @@ export function CatalogPage({
                     {mv.resolution ? ` · ${mv.resolution}` : ''}
                     {mv.format ? ` · ${mv.format}` : ''}
                   </p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {parseMovieGenres(mv.genres_json).slice(0, 3).map((genre) => (
+                      <span key={genre} className="rounded-full border border-blue-200/70 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">
+                        {genre}
+                      </span>
+                    ))}
+                    {parseMovieGenres(mv.genres_json).length === 0 && (
+                      <span className="rounded-full border border-slate-200 px-2 py-0.5 text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                        Sin clasificar
+                      </span>
+                    )}
+                  </div>
                   {mv.overview && (
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-2 line-clamp-2">
                       {mv.overview}
@@ -981,6 +1060,31 @@ export function CatalogPage({
                 onChange={(e) => setEditingMovie({ ...editingMovie, overview: e.target.value })}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
               />
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-400">Géneros de la película</p>
+              <div className="grid max-h-44 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-3 dark:border-slate-700 sm:grid-cols-3">
+                {MOVIE_GENRES.map((genre) => {
+                  const selectedGenres = parseMovieGenres(editingMovie.genres_json);
+                  return (
+                    <label key={genre} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={selectedGenres.includes(genre)}
+                        onChange={() => {
+                          const nextGenres = selectedGenres.includes(genre)
+                            ? selectedGenres.filter((item) => item !== genre)
+                            : [...selectedGenres, genre];
+                          setEditingMovie({ ...editingMovie, genres_json: JSON.stringify(nextGenres) });
+                        }}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>{genre}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">La clasificación automática se puede corregir manualmente.</p>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
