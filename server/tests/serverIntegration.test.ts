@@ -203,6 +203,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       body: JSON.stringify({ name: 'Series de prueba', category: 'Series', folderPath: seriesDir }),
     }).then((r) => r.json());
     assert.equal(seriesLibrary.scan.addedFiles, 2);
+    await waitForProbeQueue();
 
     const seriesCatalog = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
     assert.equal(seriesCatalog.series.length, 1, 'two episodes must create only one series record');
@@ -248,6 +249,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
 
     // A normal rescan must keep the series creation time and must not create duplicate cards.
     await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
+    await waitForProbeQueue();
     const homeAfterRescan = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
     const seriesRecentAfterRescan = homeAfterRescan.recentCatalogItems.filter(
       (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Show Prueba'
@@ -262,6 +264,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     fs.mkdirSync(comedyDir, { recursive: true });
     fs.copyFileSync(sampleMp4, path.join(comedyDir, 'Otra.Serie.S01E01.mp4'));
     await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
+    await waitForProbeQueue();
     const homeAfterNewShow = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
     assert.ok(homeAfterNewShow.recentCatalogItems.some(
       (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Otra Serie'
