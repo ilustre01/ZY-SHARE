@@ -138,6 +138,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
     (data?.recommendations.length || 0) > 0 || (data?.mostPlayed.length || 0) > 0;
   const recentByCategory = new Map<string, MediaItem[]>();
   for (const item of data?.recentlyAdded || []) {
+    if (item.media_type !== 'music' && item.media_type !== 'video') continue;
     const category = item.library_category || (
       item.media_type === 'music' ? 'Música' :
       item.media_type === 'episode' ? 'Series' :
@@ -561,8 +562,6 @@ function MediaRowSection({
                       referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                   ) : item.media_type === 'music' ? (
                     <Music className="w-8 h-8 text-violet-400/70" />
-                  ) : item.media_type === 'photo' ? (
-                    <ImageIcon className="w-8 h-8 text-blue-400/70" />
                   ) : item.media_type === 'video' ? (
                     <Video className="w-8 h-8 text-blue-400/70" />
                   ) : (
