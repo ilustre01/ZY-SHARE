@@ -895,7 +895,7 @@ export function CatalogPage({
                     <Edit3 className="h-4 w-4" />
                   </button>
                 ) : <span />}
-                <button type="button" onClick={() => void toggleFavorite('series', sr.id) aria-label={sr.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg ' + (sr.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
+                <button type="button" onClick={() => void toggleFavorite('series', sr.id)} aria-label={sr.is_favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'} className={'p-2 rounded-lg ' + (sr.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
                   <Heart className={'w-4 h-4 ' + (sr.is_favorite ? 'fill-current' : '')} />
                 </button>
               </div>
