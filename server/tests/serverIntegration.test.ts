@@ -210,6 +210,15 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.equal(seriesCatalog.series[0].episode_count, 2);
     assert.deepEqual(JSON.parse(seriesCatalog.series[0].genres_json), ['Drama']);
 
+    // Admins can manually correct automatic series genres, and later scans preserve the choice.
+    await fetch(`${baseUrl}/api/catalog/series/${seriesCatalog.series[0].id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ genres: ['Comedia'] }),
+    });
+    const manuallyCategorized = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
+    assert.deepEqual(JSON.parse(manuallyCategorized.series[0].genres_json), ['Comedia']);
+
     // 12. Photo-library images must not leak into the home media rows.
     const photosDir = path.join(tempRoot, 'photos-library');
     fs.mkdirSync(photosDir, { recursive: true });
@@ -245,6 +254,8 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     );
     assert.equal(seriesRecentAfterRescan.length, 1);
     assert.equal(seriesRecentAfterRescan[0].added_at, originalSeriesAddedAt);
+    const seriesAfterRescan = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
+    assert.deepEqual(JSON.parse(seriesAfterRescan.series[0].genres_json), ['Comedia']);
 
     // Adding a different show to the same source is detected as new content.
     const comedyDir = path.join(seriesDir, 'Comedia');
@@ -255,6 +266,9 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.ok(homeAfterNewShow.recentCatalogItems.some(
       (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Otra Serie'
     ));
+    const seriesAfterNewShow = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
+    const autoCategorizedNewShow = seriesAfterNewShow.series.find((series: { title: string }) => series.title === 'Otra Serie');
+    assert.deepEqual(JSON.parse(autoCategorizedNewShow.genres_json), ['Comedia']);
     assert.equal(
       homeAfterNewShow.recentCatalogItems.filter((item: { item_type: string }) => item.item_type === 'series').length,
       2
