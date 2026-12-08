@@ -31,7 +31,8 @@ import { detectFfmpegCapabilities, generatePosterFromImage, generateThumbnailFor
 import { createStreamTicket } from '../security/crypto.ts';
 import { isPathInsideAnyDirectory, isPathInsideDirectory, sanitizeFolderInput } from '../security/pathGuard.ts';
 import { MemoryRateLimiter } from '../security/rateLimit.ts';
-import { convertSrtToVtt, streamFileWithRange } from '../streaming/rangeStreamer.ts';
+import { streamFileWithRange } from '../streaming/rangeStreamer.ts';
+import { convertSubtitleFileToVtt } from '../streaming/subtitleService.ts';
 import {
   clearPlaybackHeartbeat,
   detectLanAddresses,
@@ -1309,6 +1310,7 @@ export function registerApiRoutes(
       isFavorite: Boolean(fav),
       inMyList: Boolean(myList),
       nativePlayable,
+      preferredSubtitleLanguage: String(req.zyUser!.preferences.preferredSubtitleLanguage || 'es'),
     };
   });
 
@@ -1628,10 +1630,16 @@ export function registerApiRoutes(
       return reply.code(404).send({ error: 'Subtítulo no encontrado' });
     }
 
-    const raw = fs.readFileSync(sub.path, 'utf8');
-    const vtt = sub.path.toLowerCase().endsWith('.srt') ? convertSrtToVtt(raw) : raw;
-    reply.header('Content-Type', 'text/vtt; charset=utf-8');
-    return reply.send(vtt);
+    try {
+      const vtt = await convertSubtitleFileToVtt(sub.path);
+      reply.header('Content-Type', 'text/vtt; charset=utf-8');
+      reply.header('Cache-Control', 'private, max-age=3600');
+      return reply.send(vtt);
+    } catch (error) {
+      return reply.code(422).send({
+        error: error instanceof Error ? error.message : 'No se pudo convertir el subtítulo',
+      });
+    }
   });
 
   app.get('/api/thumbnails/:mediaId', async (req, reply) => {

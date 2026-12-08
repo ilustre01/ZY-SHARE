@@ -25,6 +25,7 @@ import {
 import type { MediaItem, PlaybackQueueItem, SubtitleTrack } from '../types/zy';
 import { getNextQueueItem as resolveNextQueueItem, getPreviousQueueItem as resolvePreviousQueueItem } from './playbackQueue';
 import { formatBytes, formatDuration } from '../utils/formatters';
+import { choosePreferredSubtitleIndex } from '../../shared/subtitleLanguages.ts';
 
 interface MediaPlayerModalProps {
   mediaId: number;
@@ -52,6 +53,7 @@ interface MediaDetailPayload {
   isFavorite: boolean;
   inMyList: boolean;
   nativePlayable: boolean;
+  preferredSubtitleLanguage?: string;
 }
 
 export function MediaPlayerModal({
@@ -78,6 +80,7 @@ export function MediaPlayerModal({
   const [streamMode, setStreamMode] = useState<'direct' | 'direct_stream' | 'transcode'>('direct');
   const [transcodeQuality, setTranscodeQuality] = useState('720p');
   const [activeSubIndex, setActiveSubIndex] = useState<number | null>(null);
+  const [preferredSubtitleLanguage, setPreferredSubtitleLanguage] = useState('es');
   const [audioTrackIdx, setAudioTrackIdx] = useState(0);
   const [audioTracks, setAudioTracks] = useState<Array<{ id: string; label: string }>>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -109,6 +112,15 @@ export function MediaPlayerModal({
         setDetail(res);
         setStreamMediaId(mediaId);
         setStreamMode(res.nativePlayable || res.media.media_type === 'music' ? 'direct' : 'transcode');
+        const preferredLanguage = res.preferredSubtitleLanguage || 'es';
+        setPreferredSubtitleLanguage(preferredLanguage);
+        let availableSubtitles: SubtitleTrack[] = [];
+        try {
+          availableSubtitles = JSON.parse(res.media.subtitles_json || '[]') as SubtitleTrack[];
+        } catch {
+          availableSubtitles = [];
+        }
+        setActiveSubIndex(choosePreferredSubtitleIndex(availableSubtitles, preferredLanguage));
         const resumePos =
           res.history && !res.history.completed && res.history.position_sec > 2
             ? res.history.position_sec
@@ -347,6 +359,35 @@ export function MediaPlayerModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  function applySubtitleTrack(index: number | null) {
+    const video = videoRef.current;
+    if (!video) return;
+    for (let trackIndex = 0; trackIndex < video.textTracks.length; trackIndex += 1) {
+      video.textTracks[trackIndex].mode = index === trackIndex ? 'showing' : 'disabled';
+    }
+  }
+
+  async function updatePreferredSubtitleLanguage(language: string) {
+    setPreferredSubtitleLanguage(language);
+    const nextIndex = choosePreferredSubtitleIndex(subtitles, language);
+    setActiveSubIndex(nextIndex);
+    applySubtitleTrack(nextIndex);
+    try {
+      await apiFetch('/api/auth/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ preferences: { preferredSubtitleLanguage: language } }),
+      });
+    } catch {
+      setError('No se pudo guardar el idioma preferido de subtítulos.');
+    }
+  }
+
+  useEffect(() => {
+    // The video element stays mounted when switching episodes. Re-apply the new
+    // episode's default after React updates its individual <track> children.
+    applySubtitleTrack(activeSubIndex);
+  }, [activeSubIndex, streamMediaId, detail?.media.subtitles_json]);
+
   async function toggleFavorite() {
     if (!detail) return;
     const res = await apiFetch<{ active: boolean }>('/api/user/favorites', {
@@ -584,6 +625,9 @@ export function MediaPlayerModal({
                 srcLang={sub.lang || 'es'}
                 src={buildSubtitleUrl(streamMediaId, idx)}
                 default={activeSubIndex === idx}
+                onLoad={(event) => {
+                  event.currentTarget.track.mode = activeSubIndex === idx ? 'showing' : 'disabled';
+                }}
               />
             ))}
           </video>
@@ -701,20 +745,40 @@ export function MediaPlayerModal({
               </div>
             )}
 
+            {!isMusic && (
+              <div>
+                <p className="text-slate-400 mb-1.5">Idioma preferido automático</p>
+                <select
+                  value={preferredSubtitleLanguage}
+                  onChange={(event) => void updatePreferredSubtitleLanguage(event.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 text-white"
+                >
+                  <option value="es" className="bg-slate-900">Español</option>
+                  <option value="en" className="bg-slate-900">English</option>
+                  <option value="fr" className="bg-slate-900">Français</option>
+                  <option value="de" className="bg-slate-900">Deutsch</option>
+                  <option value="it" className="bg-slate-900">Italiano</option>
+                  <option value="pt" className="bg-slate-900">Português</option>
+                  <option value="nl" className="bg-slate-900">Nederlands</option>
+                  <option value="ru" className="bg-slate-900">Русский</option>
+                  <option value="ja" className="bg-slate-900">日本語</option>
+                  <option value="zh" className="bg-slate-900">中文</option>
+                  <option value="ko" className="bg-slate-900">한국어</option>
+                  <option value="ar" className="bg-slate-900">العربية</option>
+                  <option value="auto" className="bg-slate-900">Automático</option>
+                </select>
+              </div>
+            )}
+
             {subtitles.length > 0 && (
               <div>
-                <p className="text-slate-400 mb-1.5">Subtítulos</p>
+                <p className="text-slate-400 mb-1.5">Pista de subtítulos de este vídeo</p>
                 <select
                   value={activeSubIndex === null ? '' : String(activeSubIndex)}
                   onChange={(e) => {
                     const val = e.target.value === '' ? null : Number(e.target.value);
                     setActiveSubIndex(val);
-                    const v = videoRef.current;
-                    if (v) {
-                      for (let i = 0; i < v.textTracks.length; i++) {
-                        v.textTracks[i].mode = val === i ? 'showing' : 'disabled';
-                      }
-                    }
+                    applySubtitleTrack(val);
                   }}
                   className="w-full px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 text-white"
                 >

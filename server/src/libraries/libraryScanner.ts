@@ -13,6 +13,7 @@ import {
 import { parseEpisodeFilename, parseMovieFilename } from './filenameParser.ts';
 import { inferMovieGenres } from './genreClassifier.ts';
 import { inferSeriesGenres } from './seriesGenreClassifier.ts';
+import { normalizeSubtitleLanguageCode } from '../../../shared/subtitleLanguages.ts';
 
 const VIDEO_EXTS = new Set([
   '.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts', '.mts',
@@ -25,7 +26,7 @@ const AUDIO_EXTS = new Set([
   '.mp2', '.ac3', '.eac3', '.dts', '.m4p', '.wv', '.tta', '.tak', '.caf',
 ]);
 const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp']);
-const SUBTITLE_EXTS = new Set(['.vtt', '.srt']);
+const SUBTITLE_EXTS = new Set(['.vtt', '.srt', '.ass', '.ssa']);
 
 const MIME_MAP: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
@@ -175,25 +176,41 @@ export async function walkDirectory(
   onProgress?.({ foldersFound, foldersScanned });
   return { files, foldersFound, foldersScanned, errors };
 }
-function findSidecarSubtitles(
+const SUBTITLE_LANGUAGE_NAMES: Record<string, string> = {
+  es: 'Español', en: 'English', fr: 'Français', de: 'Deutsch',
+  it: 'Italiano', pt: 'Português', nl: 'Nederlands', ru: 'Русский',
+  ja: '日本語', zh: '中文', ko: '한국어', ar: 'العربية',
+};
+
+export function findSidecarSubtitles(
   videoPath: string,
   filesByDirectory: Map<string, string[]>,
 ): Array<{ label: string; lang: string; path: string }> {
   const dir = path.dirname(videoPath);
-  const base = path.basename(videoPath, path.extname(videoPath));
+  const base = path.basename(videoPath, path.extname(videoPath)).toLocaleLowerCase();
   const subs: Array<{ label: string; lang: string; path: string }> = [];
   for (const candidate of filesByDirectory.get(dir) || []) {
     const ext = path.extname(candidate).toLowerCase();
     if (!SUBTITLE_EXTS.has(ext)) continue;
-    const subBase = path.basename(candidate, ext);
-    if (subBase === base || subBase.startsWith(base + '.')) {
-      const langPart = subBase === base ? 'default' : subBase.slice(base.length + 1);
-      subs.push({
-        label: langPart === 'default' ? 'Subtítulos (' + ext.slice(1).toUpperCase() + ')' : langPart.toUpperCase() + ' (' + ext.slice(1).toUpperCase() + ')',
-        lang: langPart.slice(0, 8),
-        path: candidate,
-      });
-    }
+    const subBase = path.basename(candidate, ext).toLocaleLowerCase();
+    // Only associate exact video stems or exact stems followed by dot-delimited
+    // language/flags (movie.es.srt, episode.eng.forced.ass). This avoids
+    // accidental matches such as "Movie 2.srt" for "Movie".
+    if (subBase !== base && !subBase.startsWith(base + '.')) continue;
+
+    const suffix = subBase === base ? [] : subBase.slice(base.length + 1).split('.').filter(Boolean);
+    const rawLanguage = suffix[0] || '';
+    const lang = normalizeSubtitleLanguageCode(rawLanguage);
+    const languageLabel = lang ? (SUBTITLE_LANGUAGE_NAMES[lang] || lang.toUpperCase()) : 'Subtítulos';
+    const extraFlags = suffix.slice(1).join(' ').toUpperCase();
+    const format = ext.slice(1).toUpperCase();
+    const label = [
+      languageLabel,
+      lang ? '(' + lang.toUpperCase() + ')' : '',
+      extraFlags,
+      '(' + format + ')',
+    ].filter(Boolean).join(' ');
+    subs.push({ label, lang, path: candidate });
   }
   return subs;
 }

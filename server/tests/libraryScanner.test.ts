@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inferMediaType, scanLibrary, walkDirectory } from '../src/libraries/libraryScanner.ts';
+import { findSidecarSubtitles, inferMediaType, scanLibrary, walkDirectory } from '../src/libraries/libraryScanner.ts';
+import { normalizeSubtitleLanguageCode, choosePreferredSubtitleIndex } from '../../shared/subtitleLanguages.ts';
+import { chunkIntoRows } from '../../src/utils/carouselRows.ts';
 import { closeDatabase, initDatabase } from '../src/database/db.ts';
 
 test('recursive media discovery reads hundreds of media paths across 100+ nested folders', async () => {
@@ -113,4 +115,49 @@ test('full SQLite scan imports hundreds of songs and videos across 100+ folders 
     closeDatabase(db);
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('sidecar subtitles match only their exact video stem and normalize language suffixes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-sidecar-'));
+  try {
+    const video = path.join(root, 'The Equalizer (2014).mkv');
+    const names = [
+      'The Equalizer (2014).srt',
+      'The Equalizer (2014).es.srt',
+      'The Equalizer (2014).spa.srt',
+      'The Equalizer (2014).eng.forced.ass',
+      'The Equalizer (2014) Extra.es.srt',
+      'Another Movie.es.srt',
+    ];
+    for (const name of names) fs.writeFileSync(path.join(root, name), 'subtitle');
+    const tracks = findSidecarSubtitles(video, new Map([[root, names.map((name) => path.join(root, name))]]));
+    assert.equal(tracks.length, 4);
+    assert.deepEqual(tracks.map((track) => track.lang), ['', 'es', 'es', 'en']);
+    assert.ok(tracks.some((track) => track.label.includes('forced')));
+    assert.ok(tracks.every((track) => track.path.toLowerCase().endsWith('.srt') || track.path.toLowerCase().endsWith('.ass')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('subtitle language aliases select the configured language and fall back safely', () => {
+  const tracks = [
+    { lang: 'en', label: 'English' },
+    { lang: 'spa', label: 'Español' },
+    { lang: '', label: 'Predeterminado' },
+  ];
+  assert.equal(normalizeSubtitleLanguageCode('spa'), 'es');
+  assert.equal(normalizeSubtitleLanguageCode('eng'), 'en');
+  assert.equal(choosePreferredSubtitleIndex(tracks, 'es'), 1);
+  assert.equal(choosePreferredSubtitleIndex(tracks, 'fr'), 2);
+  assert.equal(choosePreferredSubtitleIndex([{ lang: 'en' }], 'es'), 0);
+  assert.equal(choosePreferredSubtitleIndex([], 'es'), null);
+});
+
+test('catalogue rows contain at most five consecutive items and preserve their order', () => {
+  const values = Array.from({ length: 12 }, (_, index) => index + 1);
+  const rows = chunkIntoRows(values, 5);
+  assert.deepEqual(rows, [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10], [11, 12]]);
+  assert.deepEqual(chunkIntoRows([], 5), []);
+  assert.deepEqual(chunkIntoRows(values.slice(0, 3), 5), [[1, 2, 3]]);
 });

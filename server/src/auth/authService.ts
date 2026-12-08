@@ -37,6 +37,7 @@ export interface AuthenticatedUser {
     theme?: 'dark' | 'light';
     smartTv?: boolean;
     preferredQuality?: string;
+    preferredSubtitleLanguage?: string;
   };
   sessionId: string;
   deviceId: number | null;

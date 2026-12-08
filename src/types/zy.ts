@@ -23,6 +23,7 @@ export interface ZyUser {
     theme?: 'dark' | 'light';
     smartTv?: boolean;
     preferredQuality?: string;
+    preferredSubtitleLanguage?: string;
     autoPlayNext?: boolean;
   };
   sessionId?: string;

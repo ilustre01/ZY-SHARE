@@ -37,6 +37,28 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
   ]);
   fs.writeFileSync(sampleSrt, '1\n00:00:00,100 --> 00:00:01,500\nSubtitulo de prueba\n', 'utf8');
 
+  const sampleAss = path.join(mediaDir, 'Prueba.Local.2026.en.ass');
+  fs.writeFileSync(sampleAss, [
+    '[Script Info]',
+    'Title: Subtitle conversion test',
+    'ScriptType: v4.00+',
+    'PlayResX: 320',
+    'PlayResY: 240',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:00.10,0:00:01.50,Default,,0,0,0,,ASS subtitle conversion works',
+    '',
+  ].join('\n'), 'utf8');
+  const sampleVtt = path.join(mediaDir, 'Prueba.Local.2026.fr.vtt');
+  fs.writeFileSync(sampleVtt, 'WEBVTT\n\n00:00:00.100 --> 00:00:01.500\nVTT subtitle\n', 'utf8');
+
+  const previousDataDir = process.env.ZY_DATA_DIR;
+  process.env.ZY_DATA_DIR = path.join(tempRoot, 'data');
   const dbPath = path.join(tempRoot, 'test.db');
   const { app } = await createZyShareServer({ port: 0, dbPath, disableVite: true });
   await app.listen({ port: 0, host: '127.0.0.1' });
@@ -90,6 +112,24 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.equal(moviesRes.movies.length, 1);
     assert.equal(moviesRes.movies[0].title, 'Prueba Local');
     const mediaId = moviesRes.movies[0].media_file_id;
+    const indexedMovieSubtitles = JSON.parse(moviesRes.movies[0].subtitles_json) as Array<{ path: string; lang: string }>;
+    const srtIndex = indexedMovieSubtitles.findIndex((track) => track.path === sampleSrt);
+    const assIndex = indexedMovieSubtitles.findIndex((track) => track.path === sampleAss);
+    const vttIndex = indexedMovieSubtitles.findIndex((track) => track.path === sampleVtt);
+    assert.deepEqual(indexedMovieSubtitles.map((track) => track.lang).sort(), ['en', 'es', 'fr']);
+    assert.ok(srtIndex >= 0 && assIndex >= 0 && vttIndex >= 0,
+      'SRT, ASS and VTT sidecars with exact stems must be indexed');
+
+    const initialMediaDetail = await fetch(`${baseUrl}/api/catalog/media/${mediaId}`, { headers }).then((r) => r.json());
+    assert.equal(initialMediaDetail.preferredSubtitleLanguage, 'es');
+    const preferenceUpdate = await fetch(`${baseUrl}/api/auth/preferences`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ preferences: { preferredSubtitleLanguage: 'en' } }),
+    });
+    assert.equal(preferenceUpdate.status, 200);
+    const updatedMediaDetail = await fetch(`${baseUrl}/api/catalog/media/${mediaId}`, { headers }).then((r) => r.json());
+    assert.equal(updatedMediaDetail.preferredSubtitleLanguage, 'en');
 
     // 6. Test HTTP 206 Partial Content streaming
     const rangeRes = await fetch(`${baseUrl}/api/stream/${mediaId}?st=${encodeURIComponent(setupRes.streamTicket)}`, {
@@ -165,13 +205,26 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.notEqual(musicPageOne.items[0].id, musicPageTwo.items[0].id,
       'different pages must not repeat the same media row');
 
-    // 9. Test SRT -> WebVTT subtitle conversion endpoint
-    const subRes = await fetch(
-      `${baseUrl}/api/media/${mediaId}/subtitles/0?st=${encodeURIComponent(setupRes.streamTicket)}`
+    // 9. SRT, ASS and VTT sidecars are all served as browser-native WebVTT.
+    const srtResponse = await fetch(
+      `${baseUrl}/api/media/${mediaId}/subtitles/${srtIndex}?st=${encodeURIComponent(setupRes.streamTicket)}`
     );
-    assert.equal(subRes.status, 200);
-    const subText = await subRes.text();
-    assert.match(subText, /^WEBVTT/);
+    assert.equal(srtResponse.status, 200);
+    assert.match(await srtResponse.text(), /^WEBVTT/);
+
+    const assResponse = await fetch(
+      `${baseUrl}/api/media/${mediaId}/subtitles/${assIndex}?st=${encodeURIComponent(setupRes.streamTicket)}`
+    );
+    assert.equal(assResponse.status, 200);
+    const assVtt = await assResponse.text();
+    assert.match(assVtt, /^WEBVTT/);
+    assert.match(assVtt, /ASS subtitle conversion works/);
+
+    const vttResponse = await fetch(
+      `${baseUrl}/api/media/${mediaId}/subtitles/${vttIndex}?st=${encodeURIComponent(setupRes.streamTicket)}`
+    );
+    assert.equal(vttResponse.status, 200);
+    assert.match(await vttResponse.text(), /VTT subtitle/);
 
     // 10. Test M3U playlist import
     const plRes = await fetch(`${baseUrl}/api/livetv/playlists`, {
@@ -215,19 +268,54 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     fs.mkdirSync(dramaDir, { recursive: true });
     fs.copyFileSync(sampleMp4, path.join(dramaDir, 'Show.Prueba.S01E01.mp4'));
     fs.copyFileSync(sampleMp4, path.join(dramaDir, 'Show.Prueba.S01E02.mp4'));
+    fs.writeFileSync(path.join(dramaDir, 'Show.Prueba.S01E01.es.srt'), '1\n00:00:00,100 --> 00:00:01,500\nSubtitulo episodio uno\n', 'utf8');
+    fs.writeFileSync(path.join(dramaDir, 'Show.Prueba.S01E02.en.srt'), '1\n00:00:00,100 --> 00:00:01,500\nEpisode two subtitle\n', 'utf8');
+    const seasonTwoDir = path.join(dramaDir, 'Season 02');
+    fs.mkdirSync(seasonTwoDir, { recursive: true });
+    fs.copyFileSync(sampleMp4, path.join(seasonTwoDir, 'Show.Prueba.S02E01.mp4'));
+    fs.writeFileSync(path.join(seasonTwoDir, 'Show.Prueba.S02E01.spa.srt'), '1\n00:00:00,100 --> 00:00:01,500\nSubtitulo temporada dos\n', 'utf8');
     const seriesLibrary = await fetch(`${baseUrl}/api/libraries`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ name: 'Series de prueba', category: 'Series', folderPath: seriesDir }),
     }).then((r) => r.json());
-    assert.equal(seriesLibrary.scan.addedFiles, 2);
+    assert.equal(seriesLibrary.scan.addedFiles, 3);
     await waitForProbeQueue();
 
     const seriesCatalog = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
     assert.equal(seriesCatalog.series.length, 1, 'two episodes must create only one series record');
     assert.equal(seriesCatalog.series[0].title, 'Show Prueba');
-    assert.equal(seriesCatalog.series[0].episode_count, 2);
+    assert.equal(seriesCatalog.series[0].episode_count, 3);
     assert.deepEqual(JSON.parse(seriesCatalog.series[0].genres_json), ['Drama']);
+    assert.equal(seriesCatalog.series[0].season_count, 2);
+
+    // Every episode carries only its own matching subtitle, including a second season.
+    const seriesDetail = await fetch(`${baseUrl}/api/catalog/series/${seriesCatalog.series[0].id}`, { headers }).then((r) => r.json());
+    const episodeIds = seriesDetail.episodes as Array<{ media_file_id: number; season_number: number; episode_number: number }>;
+    assert.equal(episodeIds.length, 3);
+    const episodeOne = episodeIds.find((episode) => episode.season_number === 1 && episode.episode_number === 1)!;
+    const episodeTwo = episodeIds.find((episode) => episode.season_number === 1 && episode.episode_number === 2)!;
+    const episodeThree = episodeIds.find((episode) => episode.season_number === 2 && episode.episode_number === 1)!;
+    const [episodeOneDetail, episodeTwoDetail, episodeThreeDetail] = await Promise.all(
+      [episodeOne, episodeTwo, episodeThree].map((episode) =>
+        fetch(`${baseUrl}/api/catalog/media/${episode.media_file_id}`, { headers }).then((r) => r.json())
+      )
+    );
+    const oneTracks = JSON.parse(episodeOneDetail.media.subtitles_json) as Array<{ path: string; lang: string }>;
+    const twoTracks = JSON.parse(episodeTwoDetail.media.subtitles_json) as Array<{ path: string; lang: string }>;
+    const threeTracks = JSON.parse(episodeThreeDetail.media.subtitles_json) as Array<{ path: string; lang: string }>;
+    assert.deepEqual(oneTracks.map((track) => track.lang), ['es']);
+    assert.deepEqual(twoTracks.map((track) => track.lang), ['en']);
+    assert.deepEqual(threeTracks.map((track) => track.lang), ['es']);
+    assert.ok(oneTracks[0].path.endsWith('Show.Prueba.S01E01.es.srt'));
+    assert.ok(twoTracks[0].path.endsWith('Show.Prueba.S01E02.en.srt'));
+    assert.ok(threeTracks[0].path.endsWith('Show.Prueba.S02E01.spa.srt'));
+    assert.equal(episodeOneDetail.nextEpisode.media_file_id, episodeTwo.media_file_id);
+    assert.equal(episodeTwoDetail.nextEpisode.media_file_id, episodeThree.media_file_id);
+
+    await fetch(`${baseUrl}/api/auth/preferences`, {
+      method: 'PATCH', headers, body: JSON.stringify({ preferences: { preferredSubtitleLanguage: 'es' } }),
+    });
 
     // Admins can manually correct automatic series genres, and later scans preserve the choice.
     await fetch(`${baseUrl}/api/catalog/series/${seriesCatalog.series[0].id}`, {
@@ -312,6 +400,8 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
   } finally {
     await waitForProbeQueue();
     await app.close();
+    if (previousDataDir === undefined) delete process.env.ZY_DATA_DIR;
+    else process.env.ZY_DATA_DIR = previousDataDir;
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });

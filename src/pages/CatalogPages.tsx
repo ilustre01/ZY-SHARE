@@ -20,6 +20,7 @@ import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecor
 import { formatBytes, formatDuration } from '../utils/formatters';
 import { MOVIE_GENRES, parseMovieGenres } from '../../shared/movieGenres.ts';
 import { SERIES_GENRES, parseSeriesGenres } from '../../shared/seriesGenres.ts';
+import { chunkIntoRows } from '../utils/carouselRows.ts';
 
 interface CatalogPageProps {
   section: 'movies' | 'series' | 'music' | 'photos' | 'videos';
@@ -133,8 +134,20 @@ export function CatalogPage({
   const [posterStatus, setPosterStatus] = useState('');
   const musicGroupHistoryRef = useRef(false);
   const seriesDetailHistoryRef = useRef(false);
-  const movieCarouselRef = useRef<HTMLDivElement>(null);
-  const seriesCarouselRef = useRef<HTMLDivElement>(null);
+  const movieCarouselRefs = useRef(new Map<number, HTMLDivElement>());
+  const seriesCarouselRefs = useRef(new Map<number, HTMLDivElement>());
+
+  function scrollCatalogRow(
+    refs: { current: Map<number, HTMLDivElement> },
+    rowIndex: number,
+    direction: -1 | 1,
+  ) {
+    const row = refs.current.get(rowIndex);
+    if (!row) return;
+    const firstCard = row.firstElementChild as HTMLElement | null;
+    const cardStep = firstCard ? firstCard.getBoundingClientRect().width + 12 : row.clientWidth;
+    row.scrollBy({ left: direction * Math.max(cardStep * 2, row.clientWidth * 0.8), behavior: 'smooth' });
+  }
 
   const effectiveQuery = (localFilter || searchQuery).trim().toLowerCase();
 
@@ -588,6 +601,8 @@ export function CatalogPage({
       .some((seriesGenre) => seriesGenre.toLocaleLowerCase() === genre.toLocaleLowerCase())).length,
   }));
   const unclassifiedSeriesCount = seriesList.filter((series) => parseSeriesGenres(series.genres_json).length === 0).length;
+  const movieRows = chunkIntoRows(filteredMovies, 5);
+  const seriesRows = chunkIntoRows(filteredSeries, 5);
   const filteredMedia = mediaItems.filter((item) => {
     if (!effectiveQuery) return true;
     const tags = readAudioMetadata(item);
@@ -743,27 +758,36 @@ export function CatalogPage({
 
       {/* Movies carousel: 5 cards on desktop, touch-scrollable on smaller screens */}
       {section === 'movies' && filteredMovies.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">{filteredMovies.length} películas</p>
-            <div className="flex items-center gap-2">
-              <button type="button" aria-label="Películas anteriores"
-                onClick={() => movieCarouselRef.current?.scrollBy({ top: -(movieCarouselRef.current?.clientHeight || 0), behavior: 'smooth' })}
-                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button type="button" aria-label="Películas siguientes"
-                onClick={() => movieCarouselRef.current?.scrollBy({ top: movieCarouselRef.current?.clientHeight || 0, behavior: 'smooth' })}
-                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          <div ref={movieCarouselRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 max-h-[75vh] overflow-y-auto scroll-smooth pb-3 pr-1 [scrollbar-width:thin]">
-          {filteredMovies.map((mv) => (
+        <section className="space-y-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">{filteredMovies.length} películas · {movieRows.length} filas independientes</p>
+          {movieRows.map((row, rowIndex) => (
+            <div key={row[0].id} className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Fila {rowIndex + 1}</p>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" aria-label={`Películas fila ${rowIndex + 1}, anteriores`}
+                    onClick={() => scrollCatalogRow(movieCarouselRefs, rowIndex, -1)}
+                    className="rounded-full border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button type="button" aria-label={`Películas fila ${rowIndex + 1}, siguientes`}
+                    onClick={() => scrollCatalogRow(movieCarouselRefs, rowIndex, 1)}
+                    className="rounded-full border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <div
+                ref={(element) => {
+                  if (element) movieCarouselRefs.current.set(rowIndex, element);
+                  else movieCarouselRefs.current.delete(rowIndex);
+                }}
+                className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {row.map((mv) => (
             <div
               key={mv.id}
-              className="min-w-0 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
+              className="min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)] snap-start rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col"
             >
               <button
                 type="button"
@@ -852,8 +876,10 @@ export function CatalogPage({
                 </button>
               </div>
             </div>
+                ))}
+              </div>
+            </div>
           ))}
-          </div>
         </section>
       )}
 
@@ -868,25 +894,34 @@ export function CatalogPage({
 
       {/* Series carousel */}
       {section === 'series' && filteredSeries.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">{filteredSeries.length} series</p>
-            <div className="flex items-center gap-2">
-              <button type="button" aria-label="Series anteriores"
-                onClick={() => seriesCarouselRef.current?.scrollBy({ top: -(seriesCarouselRef.current?.clientHeight || 0), behavior: 'smooth' })}
-                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button type="button" aria-label="Series siguientes"
-                onClick={() => seriesCarouselRef.current?.scrollBy({ top: seriesCarouselRef.current?.clientHeight || 0, behavior: 'smooth' })}
-                className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          <div ref={seriesCarouselRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 max-h-[75vh] overflow-y-auto scroll-smooth pb-3 pr-1 [scrollbar-width:thin]">
-          {filteredSeries.map((sr) => (
-            <article key={sr.id} className="min-w-0 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
+        <section className="space-y-5">
+          <p className="text-xs text-slate-500 dark:text-slate-400">{filteredSeries.length} series · {seriesRows.length} filas independientes</p>
+          {seriesRows.map((row, rowIndex) => (
+            <div key={row[0].id} className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Fila {rowIndex + 1}</p>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" aria-label={`Series fila ${rowIndex + 1}, anteriores`}
+                    onClick={() => scrollCatalogRow(seriesCarouselRefs, rowIndex, -1)}
+                    className="rounded-full border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button type="button" aria-label={`Series fila ${rowIndex + 1}, siguientes`}
+                    onClick={() => scrollCatalogRow(seriesCarouselRefs, rowIndex, 1)}
+                    className="rounded-full border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <div
+                ref={(element) => {
+                  if (element) seriesCarouselRefs.current.set(rowIndex, element);
+                  else seriesCarouselRefs.current.delete(rowIndex);
+                }}
+                className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {row.map((sr) => (
+            <article key={sr.id} className="min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)] snap-start rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
               <button type="button" onClick={() => openSeriesDetail(sr.id)} className="w-full text-left">
                 <div className="relative aspect-[2/3] bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950 flex items-center justify-center overflow-hidden">
                   {sr.poster_path ? (
@@ -920,8 +955,10 @@ export function CatalogPage({
                 </button>
               </div>
             </article>
+                ))}
+              </div>
+            </div>
           ))}
-          </div>
         </section>
       )}
 
