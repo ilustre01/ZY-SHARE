@@ -1,0 +1,49 @@
+name: Verify ZY SHARE code
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/android-client]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: verify-zy-share-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: TypeScript, tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install FFmpeg for media integration tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript checks
+        run: npm run lint
+
+      - name: Automated tests
+        run: npm test
+
+      - name: Build web application and production server
+        run: npm run build:app
