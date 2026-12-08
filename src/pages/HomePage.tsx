@@ -1,10 +1,18 @@
-import { useEffect, useState } from 'react';
-import { Play, Tv, FolderPlus, Film, Music, Image as ImageIcon, Video, ArrowRight, Megaphone, Heart } from 'lucide-react';
-import { apiFetch, buildThumbnailUrl } from '../services/api';
+import { useEffect, useRef, useState } from 'react';
+import { Play, Tv, FolderPlus, Film, Music, Video, ArrowRight, Megaphone, Heart, ChevronLeft, ChevronRight } from 'lucide-react';
+import { apiFetch, buildPosterUrl, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, PlaybackQueueItem } from '../types/zy';
 import { formatDuration } from '../utils/formatters';
 
 interface HomeCatalogResponse {
+  recentCatalogItems: Array<{
+    item_type: 'movie' | 'series';
+    item_id: number;
+    media_file_id: number;
+    title: string;
+    year: number | null;
+    added_at: string;
+  }>;
   continueWatching: Array<{
     position_sec: number;
     duration_sec: number;
@@ -316,6 +324,15 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
         </section>
       )}
 
+      {data && data.recentCatalogItems.length > 0 && (
+        <RecentCatalogSection
+          items={data.recentCatalogItems}
+          onPlayMedia={onPlayMedia}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {/* Other recent library media: music and personal videos. Photos are intentionally excluded. */}
       {/* Recently Added, grouped by each enabled library category */}
       {Array.from(recentByCategory.entries()).map(([category, items]) => (
         <MediaRowSection
@@ -434,6 +451,69 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
         />
       )}
     </div>
+  );
+}
+
+function RecentCatalogSection({
+  items,
+  onPlayMedia,
+  onNavigate,
+}: {
+  items: HomeCatalogResponse['recentCatalogItems'];
+  onPlayMedia: (mediaId: number, queue?: PlaybackQueueItem[]) => void;
+  onNavigate: (section: AppSection) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const scroll = (direction: -1 | 1) => {
+    const track = trackRef.current;
+    if (track) track.scrollBy({ left: direction * track.clientWidth, behavior: 'smooth' });
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">Recién agregados</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Películas y series incorporadas recientemente</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => scroll(-1)} aria-label="Ver contenido anterior"
+            className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button type="button" onClick={() => scroll(1)} aria-label="Ver contenido siguiente"
+            className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+      <div ref={trackRef} className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {items.map((item) => (
+          <article key={`${item.item_type}-${item.item_id}`}
+            className="group min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] snap-start sm:basis-[calc((100%-2rem)/3)] lg:basis-[calc((100%-4rem)/5)]">
+            <button type="button"
+              onClick={() => item.item_type === 'movie'
+                ? onPlayMedia(item.media_file_id, [{ id: item.media_file_id, title: item.title, media_type: 'movie' }])
+                : onNavigate('series')}
+              className="block w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition-colors hover:border-blue-500/60 dark:border-slate-800 dark:bg-[#0B1120]">
+              <div className="relative aspect-[2/3] overflow-hidden bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950">
+                <img src={buildPosterUrl(item.item_type, item.item_id)} alt={item.title}
+                  loading="lazy" decoding="async"
+                  onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-1 text-[10px] font-semibold text-white">
+                  {item.item_type === 'movie' ? 'PELÍCULA' : 'SERIE'}
+                </span>
+              </div>
+              <div className="space-y-1 p-3">
+                <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{item.title}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{item.year || 'Año no disponible'}</p>
+              </div>
+            </button>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 
