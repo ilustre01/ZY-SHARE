@@ -263,14 +263,18 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     const comedyDir = path.join(seriesDir, 'Comedia');
     fs.mkdirSync(comedyDir, { recursive: true });
     fs.copyFileSync(sampleMp4, path.join(comedyDir, 'Otra.Serie.S01E01.mp4'));
-    await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
+    const newShowScanResponse = await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
+    assert.equal(newShowScanResponse.status, 200);
+    const newShowScan = await newShowScanResponse.json();
+    assert.equal(newShowScan.scan.addedFiles, 1, 'the newly added episode must be found during the rescan');
     await waitForProbeQueue();
+    const seriesAfterNewShow = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
+    const autoCategorizedNewShow = seriesAfterNewShow.series.find((series: { title: string }) => series.title === 'Otra Serie');
+    assert.ok(autoCategorizedNewShow, 'the new episode must create a series catalog record');
     const homeAfterNewShow = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
     assert.ok(homeAfterNewShow.recentCatalogItems.some(
       (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Otra Serie'
     ));
-    const seriesAfterNewShow = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
-    const autoCategorizedNewShow = seriesAfterNewShow.series.find((series: { title: string }) => series.title === 'Otra Serie');
     assert.deepEqual(JSON.parse(autoCategorizedNewShow.genres_json), ['Comedia']);
     assert.equal(
       homeAfterNewShow.recentCatalogItems.filter((item: { item_type: string }) => item.item_type === 'series').length,
