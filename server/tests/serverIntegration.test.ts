@@ -191,7 +191,76 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.equal(refreshedChannels.channels.length, 1);
     assert.equal(refreshedChannels.channels[0].is_published, 1);
 
-    // 11. Test session revocation
+    // 11. Series are classified once, while each season/episode remains grouped under one show.
+    const seriesDir = path.join(tempRoot, 'series-library');
+    const dramaDir = path.join(seriesDir, 'Drama');
+    fs.mkdirSync(dramaDir, { recursive: true });
+    fs.copyFileSync(sampleMp4, path.join(dramaDir, 'Show.Prueba.S01E01.mp4'));
+    fs.copyFileSync(sampleMp4, path.join(dramaDir, 'Show.Prueba.S01E02.mp4'));
+    const seriesLibrary = await fetch(`${baseUrl}/api/libraries`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Series de prueba', category: 'Series', folderPath: seriesDir }),
+    }).then((r) => r.json());
+    assert.equal(seriesLibrary.scan.addedFiles, 2);
+
+    const seriesCatalog = await fetch(`${baseUrl}/api/catalog/series`, { headers }).then((r) => r.json());
+    assert.equal(seriesCatalog.series.length, 1, 'two episodes must create only one series record');
+    assert.equal(seriesCatalog.series[0].title, 'Show Prueba');
+    assert.equal(seriesCatalog.series[0].episode_count, 2);
+    assert.deepEqual(JSON.parse(seriesCatalog.series[0].genres_json), ['Drama']);
+
+    // 12. Photo-library images must not leak into the home media rows.
+    const photosDir = path.join(tempRoot, 'photos-library');
+    fs.mkdirSync(photosDir, { recursive: true });
+    const samplePhoto = path.join(photosDir, 'folder.jpg');
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=0.1',
+      '-frames:v', '1', samplePhoto,
+    ]);
+    const photoLibrary = await fetch(`${baseUrl}/api/libraries`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Fotos de prueba', category: 'Fotografías', folderPath: photosDir }),
+    }).then((r) => r.json());
+    assert.equal(photoLibrary.scan.addedFiles, 1);
+
+    const homeBeforeRescan = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
+    assert.ok(homeBeforeRescan.recentCatalogItems.some((item: { item_type: string; title: string }) => item.item_type === 'movie' && item.title === 'Prueba Local'));
+    assert.ok(homeBeforeRescan.recentCatalogItems.some((item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Show Prueba'));
+    assert.equal(homeBeforeRescan.recentCatalogItems.filter((item: { item_type: string }) => item.item_type === 'series').length, 1);
+    for (const section of ['recentlyAdded', 'mostPlayed', 'recommendations'] as const) {
+      assert.ok(homeBeforeRescan[section].every((item: { media_type: string }) => item.media_type !== 'photo'),
+        `${section} must exclude photo files`);
+    }
+    const originalSeriesAddedAt = homeBeforeRescan.recentCatalogItems.find(
+      (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Show Prueba'
+    ).added_at;
+
+    // A normal rescan must keep the series creation time and must not create duplicate cards.
+    await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
+    const homeAfterRescan = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
+    const seriesRecentAfterRescan = homeAfterRescan.recentCatalogItems.filter(
+      (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Show Prueba'
+    );
+    assert.equal(seriesRecentAfterRescan.length, 1);
+    assert.equal(seriesRecentAfterRescan[0].added_at, originalSeriesAddedAt);
+
+    // Adding a different show to the same source is detected as new content.
+    const comedyDir = path.join(seriesDir, 'Comedia');
+    fs.mkdirSync(comedyDir, { recursive: true });
+    fs.copyFileSync(sampleMp4, path.join(comedyDir, 'Otra.Serie.S01E01.mp4'));
+    await fetch(`${baseUrl}/api/libraries/${seriesLibrary.library.id}/scan`, { method: 'POST', headers });
+    const homeAfterNewShow = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
+    assert.ok(homeAfterNewShow.recentCatalogItems.some(
+      (item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Otra Serie'
+    ));
+    assert.equal(
+      homeAfterNewShow.recentCatalogItems.filter((item: { item_type: string }) => item.item_type === 'series').length,
+      2
+    );
+
+    // 13. Test session revocation
     await fetch(`${baseUrl}/api/auth/logout`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${setupRes.token}` },
