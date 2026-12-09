@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  classifyGenreNames,
+  extractMusicVideoIdentity,
+  normalizeMusicMatchKey,
+  setManualMediaGenres,
+  syncMusicVideoMetadata,
+} from '../src/libraries/musicVideoCatalog.ts';
+
+function createCatalogDb(): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE Users (id INTEGER PRIMARY KEY)');
+  db.exec("CREATE TABLE MediaFiles (id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, music_video_type TEXT NOT NULL DEFAULT '')");
+  const migration = readFileSync(new URL('../migrations/009_music_video_catalog.sql', import.meta.url), 'utf8');
+  db.exec(migration);
+  return db;
+}
+
+test('genre tags classify only known genres and understand common aliases', () => {
+  assert.deepEqual(
+    classifyGenreNames('Reggaeton; R&B; hiphop; experimental-noise', [
+      'Reguetón', 'R&B', 'Hip-Hop', 'Jazz',
+    ]),
+    ['Reguetón', 'R&B', 'Hip-Hop'],
+  );
+  assert.deepEqual(classifyGenreNames('unknown-new-style', ['Pop', 'Rock']), []);
+});
+
+test('audio/video tags are read as title, artist, album and year', () => {
+  assert.deepEqual(extractMusicVideoIdentity({
+    title: 'Mi Canción',
+    artist: 'Artista Uno',
+    album: 'Disco Uno',
+    date: '2026',
+  }), {
+    title: 'Mi Canción',
+    artist: 'Artista Uno',
+    album: 'Disco Uno',
+    year: '2026',
+  });
+  assert.equal(normalizeMusicMatchKey('  Artista Á & B  '), 'artista a and b');
+  assert.deepEqual(extractMusicVideoIdentity({ title: 'Sin intérprete' }), {
+    title: 'Sin intérprete',
+    artist: '',
+    album: '',
+    year: '',
+  });
+});
+
+test('exact unique title and artist matches link one song to one music video', () => {
+  const db = createCatalogDb();
+  try {
+    db.prepare('INSERT INTO MediaFiles (id, media_type) VALUES (1, ?), (2, ?)').run('music', 'video');
+    syncMusicVideoMetadata(db, 1, 'music', { title: 'Mi Tema', artist: 'Artista Uno', genre: 'Reggaeton' });
+    syncMusicVideoMetadata(db, 2, 'video', { title: 'Mi Tema', artist: 'Artista Uno', genre: 'Reggaeton', video_type: 'official video' });
+
+    const link = db.prepare('SELECT song_media_id, video_media_id FROM MusicVideoLinks').get() as
+      | { song_media_id: number; video_media_id: number } | undefined;
+    assert.deepEqual(link, { song_media_id: 1, video_media_id: 2 });
+
+    const videoType = db.prepare('SELECT music_video_type FROM MediaFiles WHERE id = 2').get() as { music_video_type: string };
+    assert.equal(videoType.music_video_type, 'Videoclips oficiales');
+
+    const assigned = db.prepare(
+      "SELECT g.name FROM MediaGenreAssignments a JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = 2"
+    ).all() as Array<{ name: string }>;
+    assert.deepEqual(assigned.map((row) => row.name), ['Reguetón']);
+  } finally {
+    db.close();
+  }
+});
+
+test('ambiguous duplicate title/artist records are not automatically linked', () => {
+  const db = createCatalogDb();
+  try {
+    db.prepare('INSERT INTO MediaFiles (id, media_type) VALUES (1, ?), (2, ?), (3, ?)').run('music', 'video', 'video');
+    syncMusicVideoMetadata(db, 1, 'music', { title: 'Tema', artist: 'Artista' });
+    syncMusicVideoMetadata(db, 2, 'video', { title: 'Tema', artist: 'Artista' });
+    syncMusicVideoMetadata(db, 3, 'video', { title: 'Tema', artist: 'Artista' });
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM MusicVideoLinks').get()?.total, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('manual genre and video-type decisions survive later metadata probes', () => {
+  const db = createCatalogDb();
+  try {
+    db.prepare('INSERT INTO MediaFiles (id, media_type) VALUES (1, ?), (2, ?)').run('music', 'video');
+    const rock = db.prepare("SELECT id FROM MusicVideoGenres WHERE scope = 'music' AND name = 'Rock'").get() as { id: number };
+    const rap = db.prepare("SELECT id FROM MusicVideoGenres WHERE scope = 'video' AND name = 'Rap'").get() as { id: number };
+    setManualMediaGenres(db, 1, 'music', [rock.id]);
+    setManualMediaGenres(db, 2, 'video', [rap.id]);
+    db.prepare("UPDATE MediaFiles SET music_video_type = 'Visualizers' WHERE id = 2").run();
+
+    syncMusicVideoMetadata(db, 1, 'music', { title: 'Canción', artist: 'Artista', genre: 'Reggaeton' });
+    syncMusicVideoMetadata(db, 2, 'video', { title: 'Clip', artist: 'Artista', genre: 'Reggaeton', video_type: 'official video' });
+
+    const musicGenres = db.prepare(
+      "SELECT g.name FROM MediaGenreAssignments a JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = 1"
+    ).all() as Array<{ name: string }>;
+    assert.deepEqual(musicGenres.map((row) => row.name), ['Rock']);
+    const videoGenres = db.prepare(
+      "SELECT g.name FROM MediaGenreAssignments a JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = 2"
+    ).all() as Array<{ name: string }>;
+    assert.deepEqual(videoGenres.map((row) => row.name), ['Rap']);
+    const type = db.prepare('SELECT music_video_type FROM MediaFiles WHERE id = 2').get() as { music_video_type: string };
+    assert.equal(type.music_video_type, 'Visualizers');
+  } finally {
+    db.close();
+  }
+});
+
+test('a manually removed music-video relation is not recreated by future scans', () => {
+  const db = createCatalogDb();
+  try {
+    db.prepare('INSERT INTO MediaFiles (id, media_type) VALUES (1, ?), (2, ?)').run('music', 'video');
+    const songTags = { title: 'Tema sin enlace', artist: 'Artista' };
+    const videoTags = { title: 'Tema sin enlace', artist: 'Artista' };
+    syncMusicVideoMetadata(db, 1, 'music', songTags);
+    syncMusicVideoMetadata(db, 2, 'video', videoTags);
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM MusicVideoLinks').get()?.total, 1);
+
+    db.prepare('DELETE FROM MusicVideoLinks WHERE song_media_id = ?').run(1);
+    db.prepare('INSERT INTO MusicVideoLinkOverrides (media_file_id) VALUES (1), (2)').run();
+    syncMusicVideoMetadata(db, 1, 'music', songTags);
+    syncMusicVideoMetadata(db, 2, 'video', videoTags);
+
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM MusicVideoLinks').get()?.total, 0);
+  } finally {
+    db.close();
+  }
+});

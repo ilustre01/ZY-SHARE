@@ -35,6 +35,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ZyShareLogo } from './components/ZyShareLogo';
 import { LiveTvPage } from './live-tv/LiveTvPage';
 import { AdminConsolePage } from './admin/AdminConsolePages';
+import { MusicGenreAdminPage } from './admin/MusicGenreAdminPage';
 import { CatalogPage } from './pages/CatalogPages';
 import { HomePage } from './pages/HomePage';
 import { FavoritesPage } from './pages/FavoritesPage';
@@ -231,7 +232,7 @@ export default function App() {
     { id: 'movies', label: 'Películas', icon: Film },
     { id: 'series', label: 'Series', icon: Tv2 },
     { id: 'music', label: 'Música', icon: Music },
-    { id: 'videos', label: 'Vídeos', icon: Video },
+    { id: 'videos', label: 'Vídeos musicales', icon: Video },
     { id: 'favorites', label: 'Mis favoritos', icon: Heart },
     { id: 'livetv', label: 'ZY LIVE TV', icon: Tv },
     ...(isAdmin ? [{ id: 'playlists' as AppSection, label: 'Listas M3U/M3U8', icon: ListVideo }] : []),
@@ -240,6 +241,7 @@ export default function App() {
   const adminNav: Array<{ id: AppSection; label: string; icon: typeof Home }> = isAdmin
     ? [
         { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        { id: 'genres', label: 'Géneros musicales', icon: Music },
         { id: 'libraries', label: 'Bibliotecas', icon: FolderOpen },
         { id: 'channels', label: 'Canales TV', icon: Sliders },
         { id: 'users', label: 'Usuarios', icon: Users },
@@ -459,6 +461,8 @@ export default function App() {
           )}
 
           {section === 'favorites' && <FavoritesPage onPlayMedia={(id, queue) => openMediaPlayer(id, queue)} />}
+
+          {section === 'genres' && isAdmin && <MusicGenreAdminPage />}
 
           {(section === 'livetv' || (section === 'playlists' && isAdmin) || (section === 'channels' && isAdmin)) && (
             <LiveTvPage

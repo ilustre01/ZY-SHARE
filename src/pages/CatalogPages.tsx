@@ -15,12 +15,13 @@ import {
   Heart,
   ImagePlus,
 } from 'lucide-react';
-import { apiFetch, buildMediaStreamUrl, buildPosterUrl, buildThumbnailUrl } from '../services/api';
+import { apiFetch, buildGenreImageUrl, buildMediaStreamUrl, buildPosterUrl, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecord } from '../types/zy';
 import { formatBytes, formatDuration } from '../utils/formatters';
 import { MOVIE_GENRES, parseMovieGenres } from '../../shared/movieGenres.ts';
 import { SERIES_GENRES, parseSeriesGenres } from '../../shared/seriesGenres.ts';
 import { chunkIntoRows } from '../utils/carouselRows.ts';
+import { MUSIC_VIDEO_TYPES, parseMusicVideoGenres, type MusicVideoGenre } from '../../shared/musicVideoGenres.ts';
 
 interface CatalogPageProps {
   section: 'movies' | 'series' | 'music' | 'photos' | 'videos';
@@ -30,6 +31,13 @@ interface CatalogPageProps {
   onNavigate: (sec: AppSection) => void;
 }
 
+
+interface UserMusicPlaylist {
+  id: number;
+  name: string;
+  description: string;
+  items: Array<Pick<MediaItem, 'id' | 'file_name' | 'relative_path' | 'duration_sec' | 'thumbnail_path' | 'metadata_json' | 'media_type'>>;
+}
 
 interface MusicGroup {
   key: string;
@@ -127,10 +135,26 @@ export function CatalogPage({
   const [selectedMovieGenre, setSelectedMovieGenre] = useState('Todas');
   const [selectedSeriesGenre, setSelectedSeriesGenre] = useState('Todas');
   const [editingSeries, setEditingSeries] = useState<SeriesRecord | null>(null);
-  const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks'>('albums');
+  const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks' | 'playlists'>('albums');
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [favoriteAlbumKeys, setFavoriteAlbumKeys] = useState<string[]>([]);
+  const [musicGenreRows, setMusicGenreRows] = useState<MusicVideoGenre[]>([]);
+  const [videoGenreRows, setVideoGenreRows] = useState<MusicVideoGenre[]>([]);
+  const [selectedMusicGenre, setSelectedMusicGenre] = useState('Todas');
+  const [selectedVideoGenre, setSelectedVideoGenre] = useState('Todas');
+  const [selectedVideoType, setSelectedVideoType] = useState('Todos');
+  const [selectedMusicArtist, setSelectedMusicArtist] = useState('Todos');
+  const [selectedMusicAlbum, setSelectedMusicAlbum] = useState('Todos');
+  const [selectedVideoArtist, setSelectedVideoArtist] = useState('Todos');
+  const [selectedVideoAlbum, setSelectedVideoAlbum] = useState('Todos');
+  const [selectedMediaIds, setSelectedMediaIds] = useState<number[]>([]);
+  const [showBulkGenreEditor, setShowBulkGenreEditor] = useState(false);
+  const [bulkGenreIds, setBulkGenreIds] = useState<number[]>([]);
+  const [bulkVideoType, setBulkVideoType] = useState('');
+  const [musicPlaylists, setMusicPlaylists] = useState<UserMusicPlaylist[]>([]);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null);
+  const [playlistBusy, setPlaylistBusy] = useState(false);
   const [posterStatus, setPosterStatus] = useState('');
   const musicGroupHistoryRef = useRef(false);
   const seriesDetailHistoryRef = useRef(false);
@@ -256,13 +280,13 @@ export function CatalogPage({
         const typeParam = section === 'music' ? 'music' : section === 'photos' ? 'photo' : 'video';
         const pageSize = 200;
         const firstPage = await apiFetch<{ items: MediaItem[]; total: number }>(
-          `/api/catalog/media?type=${typeParam}&limit=${pageSize}&page=1`
+          `/api/catalog/media?type=${typeParam}${section === 'videos' ? '&musicVideos=1' : ''}&limit=${pageSize}&page=1`
         );
         const allItems = [...firstPage.items];
         const expectedTotal = Math.max(0, Number(firstPage.total) || allItems.length);
         for (let page = 2; allItems.length < expectedTotal; page += 1) {
           const nextPage = await apiFetch<{ items: MediaItem[]; total: number }>(
-            `/api/catalog/media?type=${typeParam}&limit=${pageSize}&page=${page}`
+            `/api/catalog/media?type=${typeParam}${section === 'videos' ? '&musicVideos=1' : ''}&limit=${pageSize}&page=${page}`
           );
           if (nextPage.items.length === 0) {
             throw new Error(`El catálogo devolvió ${allItems.length} de ${expectedTotal} elementos. Vuelve a cargar la biblioteca.`);
@@ -276,6 +300,16 @@ export function CatalogPage({
           throw new Error(`Carga incompleta del catálogo: ${uniqueItems.length} de ${expectedTotal} elementos.`);
         }
         setMediaItems(uniqueItems);
+        if (section === 'music' || section === 'videos') {
+          const scope = section === 'music' ? 'music' : 'video';
+          const genres = await apiFetch<{ genres: MusicVideoGenre[] }>('/api/catalog/genres?scope=' + scope);
+          if (scope === 'music') setMusicGenreRows(genres.genres);
+          else setVideoGenreRows(genres.genres);
+        }
+        if (section === 'music') {
+          const playlists = await apiFetch<{ playlists: UserMusicPlaylist[] }>('/api/user/music-playlists');
+          setMusicPlaylists(playlists.playlists || []);
+        }
       }
     } finally {
       setLoading(false);
@@ -285,6 +319,15 @@ export function CatalogPage({
   useEffect(() => {
     setSelectedSeries(null);
     setSelectedMusicGroup(null);
+    setSelectedPlaylistId(null);
+    setSelectedMediaIds([]);
+    setSelectedMusicGenre('Todas');
+    setSelectedVideoGenre('Todas');
+    setSelectedVideoType('Todos');
+    setSelectedMusicArtist('Todos');
+    setSelectedMusicAlbum('Todos');
+    setSelectedVideoArtist('Todos');
+    setSelectedVideoAlbum('Todos');
     setSelectedMovieGenre('Todas');
     setSelectedSeriesGenre('Todas');
     void loadSectionData();
@@ -318,6 +361,76 @@ export function CatalogPage({
       }
     };
   }, [section]);
+
+  async function reloadMusicPlaylists() {
+    const result = await apiFetch<{ playlists: UserMusicPlaylist[] }>('/api/user/music-playlists');
+    setMusicPlaylists(result.playlists || []);
+  }
+
+  async function createMusicPlaylist() {
+    const name = window.prompt('Nombre de la nueva lista de reproducción');
+    if (!name?.trim()) return;
+    setPlaylistBusy(true);
+    try {
+      await apiFetch('/api/user/music-playlists', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
+      await reloadMusicPlaylists();
+    } finally {
+      setPlaylistBusy(false);
+    }
+  }
+
+  async function addTrackToPlaylist(playlistId: number, mediaFileId: number) {
+    await apiFetch('/api/user/music-playlists/' + playlistId + '/items', {
+      method: 'POST',
+      body: JSON.stringify({ mediaFileId }),
+    });
+    await reloadMusicPlaylists();
+  }
+
+  async function removeTrackFromPlaylist(playlistId: number, mediaFileId: number) {
+    await apiFetch('/api/user/music-playlists/' + playlistId + '/items/' + mediaFileId, { method: 'DELETE' });
+    await reloadMusicPlaylists();
+  }
+
+  async function movePlaylistTrack(mediaFileId: number, direction: -1 | 1) {
+    if (!selectedPlaylist) return;
+    const ids = selectedPlaylist.items.map((item) => item.id);
+    const index = ids.indexOf(mediaFileId);
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= ids.length) return;
+    [ids[index], ids[nextIndex]] = [ids[nextIndex], ids[index]];
+    await apiFetch('/api/user/music-playlists/' + selectedPlaylist.id + '/items/order', {
+      method: 'PATCH',
+      body: JSON.stringify({ mediaFileIds: ids }),
+    });
+    await reloadMusicPlaylists();
+  }
+
+  async function deleteMusicPlaylist(playlistId: number) {
+    if (!window.confirm('¿Eliminar esta lista personal? Las canciones originales no se eliminarán.')) return;
+    await apiFetch('/api/user/music-playlists/' + playlistId, { method: 'DELETE' });
+    setSelectedPlaylistId(null);
+    await reloadMusicPlaylists();
+  }
+
+  async function applyBulkGenres() {
+    if (selectedMediaIds.length === 0) return;
+    const scope = section === 'music' ? 'music' : 'video';
+    await apiFetch('/api/admin/music-genres/bulk-assign', {
+      method: 'POST',
+      body: JSON.stringify({
+        scope,
+        mediaIds: selectedMediaIds,
+        genreIds: bulkGenreIds,
+        ...(scope === 'video' ? { videoType: bulkVideoType } : {}),
+      }),
+    });
+    setShowBulkGenreEditor(false);
+    setSelectedMediaIds([]);
+    setBulkGenreIds([]);
+    setBulkVideoType('');
+    await loadSectionData();
+  }
 
   async function openSeriesDetail(seriesId: number) {
     const res = await apiFetch<NonNullable<typeof selectedSeries>>(`/api/catalog/series/${seriesId}`);
@@ -419,7 +532,7 @@ export function CatalogPage({
       emptyHint: 'Agrega una biblioteca con categoría Series o Anime con archivos nombrados como S01E01.',
     },
     music: {
-      title: 'Música y Audio',
+      title: 'Música',
       emptyTitle: 'No hay pistas de audio todavía',
       emptyHint: 'Agrega una carpeta de música MP3, FLAC, WAV u OGG desde Bibliotecas.',
     },
@@ -429,9 +542,9 @@ export function CatalogPage({
       emptyHint: 'Agrega una biblioteca de Fotografías para explorar tus álbumes locales.',
     },
     videos: {
-      title: 'Vídeos Personales',
-      emptyTitle: 'No hay vídeos personales todavía',
-      emptyHint: 'Agrega una biblioteca de Vídeos personales o Otras bibliotecas.',
+      title: 'Vídeos musicales',
+      emptyTitle: 'No hay videoclips musicales registrados todavía',
+      emptyHint: 'Agrega una biblioteca de videoclips musicales o clasifica archivos disponibles desde la administración.',
     },
   };
 
@@ -613,18 +726,72 @@ export function CatalogPage({
       tags.album_artist,
       tags.album,
       tags.genre,
+      ...parseMusicVideoGenres(item.genres_json),
+      item.music_video_type || '',
     ].join(' ').toLowerCase();
     return searchable.includes(effectiveQuery);
   });
-  const musicTracks = filteredMedia.filter((item) => item.media_type === 'music');
+  const allMusicTracks = filteredMedia.filter((item) => item.media_type === 'music');
+  const musicArtists = [...new Set(allMusicTracks.map((item) => {
+    const tags = readAudioMetadata(item);
+    return tags.album_artist || tags.artist || '';
+  }).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const musicAlbums = [...new Set(allMusicTracks.map((item) => readAudioMetadata(item).album || '').filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const musicTracks = allMusicTracks.filter((item) => {
+    const tags = readAudioMetadata(item);
+    const artist = tags.album_artist || tags.artist || '';
+    const genreMatch = selectedMusicGenre === 'Todas' ||
+      (selectedMusicGenre === 'Sin género' ? parseMusicVideoGenres(item.genres_json).length === 0 :
+        parseMusicVideoGenres(item.genres_json).some((genre) => genre.toLocaleLowerCase() === selectedMusicGenre.toLocaleLowerCase()));
+    return genreMatch &&
+      (selectedMusicArtist === 'Todos' || artist === selectedMusicArtist) &&
+      (selectedMusicAlbum === 'Todos' || tags.album === selectedMusicAlbum);
+  });
+  const musicGenreCounts = musicGenreRows.map((genre) => ({
+    genre: genre.name,
+    count: genre.name === 'Sin género'
+      ? allMusicTracks.filter((item) => parseMusicVideoGenres(item.genres_json).length === 0).length
+      : allMusicTracks.filter((item) => parseMusicVideoGenres(item.genres_json).includes(genre.name)).length,
+  }));
+  const allMusicVideos = filteredMedia.filter((item) => item.media_type === 'video');
+  const videoArtists = [...new Set(allMusicVideos.map((item) => {
+    const tags = readAudioMetadata(item);
+    return tags.artist || tags.album_artist || '';
+  }).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const videoAlbums = [...new Set(allMusicVideos.map((item) => readAudioMetadata(item).album || '').filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const musicVideos = allMusicVideos.filter((item) => {
+    const tags = readAudioMetadata(item);
+    const artist = tags.artist || tags.album_artist || '';
+    const genres = parseMusicVideoGenres(item.genres_json);
+    const genreMatch = selectedVideoGenre === 'Todas' ||
+      (selectedVideoGenre === 'Sin género' ? genres.length === 0 : genres.includes(selectedVideoGenre));
+    const typeMatch = selectedVideoType === 'Todos' || item.music_video_type === selectedVideoType;
+    return genreMatch && typeMatch &&
+      (selectedVideoArtist === 'Todos' || artist === selectedVideoArtist) &&
+      (selectedVideoAlbum === 'Todos' || tags.album === selectedVideoAlbum);
+  });
+  const videoGenreCounts = videoGenreRows.map((genre) => ({
+    genre: genre.name,
+    count: genre.name === 'Sin género'
+      ? filteredMedia.filter((item) => item.media_type === 'video' && parseMusicVideoGenres(item.genres_json).length === 0).length
+      : filteredMedia.filter((item) => item.media_type === 'video' && parseMusicVideoGenres(item.genres_json).includes(genre.name)).length,
+  }));
   const musicAlbumGroups = buildMusicGroups(musicTracks, 'album');
   const musicFolderGroups = buildMusicGroups(musicTracks, 'folder');
   const activeMusicGroups = musicView === 'albums' ? musicAlbumGroups : musicFolderGroups;
   const selectedMusicAlbumOrFolder = activeMusicGroups.find((group) => group.key === selectedMusicGroup) || null;
+  const selectedPlaylist = musicPlaylists.find((playlist) => playlist.id === selectedPlaylistId) || null;
+  const selectedPlaylistTracks = selectedPlaylist
+    ? selectedPlaylist.items.map((item) => mediaItems.find((media) => media.id === item.id)).filter((item): item is MediaItem => Boolean(item))
+    : [];
   const visibleMusicTracks =
     musicView === 'tracks'
       ? musicTracks
-      : selectedMusicAlbumOrFolder?.tracks || [];
+      : musicView === 'playlists'
+        ? (selectedPlaylist ? selectedPlaylistTracks : [])
+        : selectedMusicAlbumOrFolder?.tracks || [];
 
   const isEmpty =
     (section === 'movies' && movies.length === 0) ||
@@ -963,14 +1130,64 @@ export function CatalogPage({
       )}
 
       {/* Music: albums, folders and tracks */}
-      {section === 'music' && musicTracks.length > 0 && (
+      {section === 'music' && allMusicTracks.length > 0 && (
         <div className="space-y-5">
+          <section className="space-y-3" aria-label="Explorar música por género">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Explorar géneros musicales</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{musicTracks.length} de {allMusicTracks.length} canciones</p>
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {[
+                { genre: 'Todas', count: allMusicTracks.length },
+                ...musicGenreCounts,
+              ].map(({ genre, count }) => (
+                <button key={genre} type="button" aria-pressed={selectedMusicGenre === genre}
+                  onClick={() => { setSelectedMusicGenre(genre); setSelectedMediaIds([]); }}
+                  className={'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold ' + (
+                    selectedMusicGenre === genre
+                      ? 'border-blue-500 bg-blue-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-blue-400 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300'
+                  )}>
+                  <span>{genre}</span>
+                  <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] tabular-nums">{count}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {musicGenreRows.filter((genre) => genre.name !== 'Sin género').map((genre) => (
+                <button key={genre.id} type="button" onClick={() => setSelectedMusicGenre(genre.name)}
+                  className="w-36 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-left hover:border-blue-500 dark:border-slate-800 dark:bg-[#0B1120]">
+                  <div className="relative aspect-[16/9] bg-gradient-to-br from-violet-950 via-slate-900 to-blue-950">
+                    {genre.image_path ? <img src={buildGenreImageUrl(genre.id)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Music className="absolute inset-0 m-auto h-7 w-7 text-violet-200/70" />}
+                  </div>
+                  <div className="p-2">
+                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">{genre.name}</p>
+                    <p className="text-[10px] text-slate-500">{musicGenreCounts.find((item) => item.genre === genre.name)?.count || 0} canciones</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select aria-label="Filtrar por artista" value={selectedMusicArtist} onChange={(event) => setSelectedMusicArtist(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B1120]">
+                <option value="Todos">Todos los artistas</option>
+                {musicArtists.map((artist) => <option key={artist} value={artist}>{artist}</option>)}
+              </select>
+              <select aria-label="Filtrar por álbum" value={selectedMusicAlbum} onChange={(event) => setSelectedMusicAlbum(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B1120]">
+                <option value="Todos">Todos los álbumes</option>
+                {musicAlbums.map((album) => <option key={album} value={album}>{album}</option>)}
+              </select>
+            </div>
+          </section>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
               {([
                 { id: 'albums', label: 'Álbumes', icon: Music },
                 { id: 'folders', label: 'Carpetas', icon: Folder },
                 { id: 'tracks', label: 'Canciones', icon: Play },
+                { id: 'playlists', label: 'Mis listas', icon: Music },
               ] as const).map((view) => (
                 <button
                   key={view.id}
@@ -992,10 +1209,35 @@ export function CatalogPage({
                 </button>
               ))}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {musicTracks.length} canciones · {musicAlbumGroups.length} álbumes · {musicFolderGroups.length} carpetas
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {allMusicTracks.length} canciones · {musicAlbumGroups.length} álbumes · {musicFolderGroups.length} carpetas
+              </p>
+              <button type="button" disabled={musicTracks.length === 0}
+                onClick={() => onPlayMedia(musicTracks[0].id, buildMediaQueue(musicTracks))}
+                className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40">
+                Reproducir mezcla
+              </button>
+              <button type="button" disabled={playlistBusy} onClick={() => void createMusicPlaylist()}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:border-blue-500 dark:border-slate-700 dark:text-slate-200 disabled:opacity-50">
+                + Nueva lista
+              </button>
+            </div>
           </div>
+
+          {musicView === 'playlists' && !selectedPlaylist && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {musicPlaylists.length === 0 ? (
+                <div className="col-span-full rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">Todavía no tienes listas. Crea una y añade tus canciones.</div>
+              ) : musicPlaylists.map((playlist) => (
+                <button key={playlist.id} type="button" onClick={() => setSelectedPlaylistId(playlist.id)}
+                  className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-500 dark:border-slate-800 dark:bg-[#0B1120]">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">{playlist.name}</p>
+                  <p className="mt-1 text-xs text-slate-500">{playlist.items.length} canciones</p>
+                </button>
+              ))}
+            </div>
+          )}
 
           {(musicView === 'albums' || musicView === 'folders') && !selectedMusicAlbumOrFolder && (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -1042,23 +1284,35 @@ export function CatalogPage({
             </div>
           )}
 
-          {(musicView === 'tracks' || selectedMusicAlbumOrFolder) && (
+          {(musicView === 'tracks' || selectedMusicAlbumOrFolder || (musicView === 'playlists' && selectedPlaylist)) && (
             <div className="space-y-3">
-              {selectedMusicAlbumOrFolder && (
+              {(selectedMusicAlbumOrFolder || selectedPlaylist) && (
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
-                      {selectedMusicAlbumOrFolder.title}
+                      {selectedMusicAlbumOrFolder?.title || selectedPlaylist?.name}
                     </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{selectedMusicAlbumOrFolder.subtitle}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {selectedMusicAlbumOrFolder?.subtitle || ((selectedPlaylist?.items.length ?? 0) + ' canciones en tu lista')}
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={closeMusicGroup}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" /> Volver
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {selectedPlaylist && <button type="button" onClick={() => void deleteMusicPlaylist(selectedPlaylist.id)}
+                      className="rounded-lg border border-red-300 px-2.5 py-2 text-[10px] font-semibold text-red-500 dark:border-red-900/60">Eliminar lista</button>}
+                    <button type="button" onClick={() => {
+                      if (selectedPlaylist) setSelectedPlaylistId(null);
+                      else closeMusicGroup();
+                    }} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium dark:border-slate-800">
+                      <ChevronLeft className="h-3.5 w-3.5" /> Volver
+                    </button>
+                  </div>
+                </div>
+              )}
+              {isAdmin && selectedMediaIds.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-500/30 bg-blue-500/5 p-3">
+                  <p className="text-xs font-semibold">{selectedMediaIds.length} canciones seleccionadas</p>
+                  <button type="button" onClick={() => { setBulkGenreIds([]); setShowBulkGenreEditor(true); }}
+                    className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Clasificar seleccionadas</button>
                 </div>
               )}
               <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
@@ -1070,6 +1324,10 @@ export function CatalogPage({
                   return (
                     <div key={track.id} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-900/50">
                       <div className="flex items-center gap-3 min-w-0">
+                        {isAdmin && <input type="checkbox" aria-label={'Seleccionar ' + track.file_name}
+                          checked={selectedMediaIds.includes(track.id)}
+                          onChange={(event) => setSelectedMediaIds((previous) => event.target.checked ? [...previous, track.id] : previous.filter((id) => id !== track.id))}
+                          className="h-4 w-4 shrink-0 accent-blue-600" />}
                         <div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-gradient-to-br from-violet-950 to-blue-950 flex items-center justify-center">
                           {track.thumbnail_path ? (
                             <img
@@ -1095,6 +1353,33 @@ export function CatalogPage({
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {musicView === 'playlists' && selectedPlaylist && (
+                          <>
+                            <button type="button" disabled={selectedPlaylist.items.findIndex((item) => item.id === track.id) === 0}
+                              onClick={() => void movePlaylistTrack(track.id, -1)} aria-label="Mover canción arriba"
+                              className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-30 dark:border-slate-700">↑</button>
+                            <button type="button" disabled={selectedPlaylist.items.findIndex((item) => item.id === track.id) === selectedPlaylist.items.length - 1}
+                              onClick={() => void movePlaylistTrack(track.id, 1)} aria-label="Mover canción abajo"
+                              className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-30 dark:border-slate-700">↓</button>
+                            <button type="button" onClick={() => void removeTrackFromPlaylist(selectedPlaylist.id, track.id)}
+                              className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-500 dark:border-slate-700">Quitar</button>
+                          </>
+                        )}
+                        {musicView !== 'playlists' && musicPlaylists.length > 0 && (
+                          <select aria-label="Añadir a una lista personal" defaultValue=""
+                            onChange={(event) => {
+                              const playlistId = Number(event.target.value);
+                              if (playlistId) void addTrackToPlaylist(playlistId, track.id);
+                              event.currentTarget.value = '';
+                            }} className="max-w-24 rounded-lg border border-slate-200 bg-transparent px-1 py-2 text-[10px] dark:border-slate-700">
+                            <option value="">+ Lista</option>
+                            {musicPlaylists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
+                          </select>
+                        )}
+                        {track.linked_media_file_id && (
+                          <button type="button" onClick={() => onPlayMedia(Number(track.linked_media_file_id))}
+                            className="rounded-lg border border-violet-400/30 px-2 py-1.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">Ver videoclip</button>
+                        )}
                         <button type="button" onClick={() => void toggleFavorite('media', track.id)}
                           aria-label={track.is_favorite ? 'Quitar canción de favoritos' : 'Añadir canción a favoritos'}
                           className={'p-2 rounded-lg ' + (track.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
@@ -1146,10 +1431,74 @@ export function CatalogPage({
         </div>
       )}
 
-      {/* Videos Grid */}
-      {section === 'videos' && filteredMedia.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {filteredMedia.map((vid) => (
+      {/* Music videos only */}
+      {section === 'videos' && filteredMedia.some((item) => item.media_type === 'video') && (
+        <div className="space-y-4">
+          <section className="space-y-3" aria-label="Explorar videoclips por género y formato">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Explorar videoclips por género</p>
+              <p className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{musicVideos.length} videoclips</p>
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {[
+                { genre: 'Todas', count: filteredMedia.filter((item) => item.media_type === 'video').length },
+                ...videoGenreCounts,
+              ].map(({ genre, count }) => (
+                <button key={genre} type="button" aria-pressed={selectedVideoGenre === genre} onClick={() => setSelectedVideoGenre(genre)}
+                  className={'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold ' + (
+                    selectedVideoGenre === genre ? 'border-blue-500 bg-blue-600 text-white' : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300'
+                  )}>
+                  {genre}<span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">{count}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="music-video-type" className="text-xs text-slate-500">Tipo de vídeo musical</label>
+              <select id="music-video-type" value={selectedVideoType} onChange={(event) => setSelectedVideoType(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B1120]">
+                <option value="Todos">Todos los tipos</option>
+                {MUSIC_VIDEO_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+              </select>
+              <select aria-label="Filtrar por artista" value={selectedVideoArtist} onChange={(event) => setSelectedVideoArtist(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B1120]">
+                <option value="Todos">Todos los artistas</option>
+                {videoArtists.map((artist) => <option key={artist} value={artist}>{artist}</option>)}
+              </select>
+              <select aria-label="Filtrar por álbum" value={selectedVideoAlbum} onChange={(event) => setSelectedVideoAlbum(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-[#0B1120]">
+                <option value="Todos">Todos los álbumes</option>
+                {videoAlbums.map((album) => <option key={album} value={album}>{album}</option>)}
+              </select>
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {videoGenreRows.filter((genre) => genre.name !== 'Sin género').map((genre) => (
+                <button key={genre.id} type="button" onClick={() => setSelectedVideoGenre(genre.name)}
+                  className="w-36 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-left hover:border-blue-500 dark:border-slate-800 dark:bg-[#0B1120]">
+                  <div className="relative aspect-[16/9] bg-gradient-to-br from-blue-950 via-slate-900 to-violet-950">
+                    {genre.image_path ? <img src={buildGenreImageUrl(genre.id)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Video className="absolute inset-0 m-auto h-7 w-7 text-blue-200/70" />}
+                  </div>
+                  <div className="p-2">
+                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">{genre.name}</p>
+                    <p className="text-[10px] text-slate-500">{videoGenreCounts.find((item) => item.genre === genre.name)?.count || 0} videoclips</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+          {isAdmin && selectedMediaIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-500/30 bg-blue-500/5 p-3">
+              <p className="text-xs font-semibold">{selectedMediaIds.length} videoclips seleccionados</p>
+              <button type="button" onClick={() => { setBulkGenreIds([]); setBulkVideoType(''); setShowBulkGenreEditor(true); }}
+                className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Clasificar seleccionados</button>
+            </div>
+          )}
+          {musicVideos.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-[#0B1120]">
+              No hay videoclips con estos filtros. Prueba otro género o tipo.
+            </div>
+          ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {musicVideos.map((vid) => (
             <article key={vid.id} className="group overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
               <button type="button" onClick={() => onPlayMedia(vid.id, buildMediaQueue(filteredMedia))} className="block w-full text-left">
                 <div className="aspect-video bg-slate-900 flex items-center justify-center relative overflow-hidden">
@@ -1165,12 +1514,24 @@ export function CatalogPage({
                 </div>
               </button>
               <div className="p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
+                {isAdmin && <input type="checkbox" aria-label={'Seleccionar ' + vid.file_name}
+                  checked={selectedMediaIds.includes(vid.id)}
+                  onChange={(event) => setSelectedMediaIds((previous) => event.target.checked ? [...previous, vid.id] : previous.filter((id) => id !== vid.id))}
+                  className="h-4 w-4 shrink-0 accent-blue-600" />}
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{vid.file_name}</p>
+                  <p className="mt-1 truncate text-[10px] text-violet-600 dark:text-violet-300">
+                    {vid.music_video_type || (isAdmin ? 'Pendiente de tipo musical' : '')}
+                    {parseMusicVideoGenres(vid.genres_json).length ? ' · ' + parseMusicVideoGenres(vid.genres_json).join(', ') : ''}
+                  </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
                     {formatBytes(vid.size_bytes)}{vid.duration_sec > 0 ? ' · ' + formatDuration(vid.duration_sec) : ''}
                   </p>
                 </div>
+                {vid.linked_media_file_id && (
+                  <button type="button" onClick={() => onPlayMedia(Number(vid.linked_media_file_id))}
+                    className="rounded-lg border border-violet-400/30 px-2 py-1.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">Escuchar canción</button>
+                )}
                 <button type="button" onClick={() => void toggleFavorite('media', vid.id)}
                   aria-label={vid.is_favorite ? 'Quitar vídeo de favoritos' : 'Añadir vídeo a favoritos'}
                   className={'p-2 rounded-lg shrink-0 ' + (vid.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
@@ -1179,6 +1540,52 @@ export function CatalogPage({
               </div>
             </article>
           ))}
+          </div>
+          )}
+        </div>
+      )}
+
+      {showBulkGenreEditor && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <form onSubmit={(event) => { event.preventDefault(); void applyBulkGenres(); }}
+            className="max-h-[90dvh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">Clasificación masiva</h2>
+                <p className="mt-1 text-xs text-slate-500">{selectedMediaIds.length} elementos seleccionados. Los cambios manuales se conservarán tras futuros escaneos.</p>
+              </div>
+              <button type="button" onClick={() => setShowBulkGenreEditor(false)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs dark:border-slate-700">Cerrar</button>
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-semibold text-slate-600 dark:text-slate-300">Géneros asignados</p>
+              <div className="grid max-h-56 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-3 dark:border-slate-700 sm:grid-cols-3">
+                {(section === 'music' ? musicGenreRows : videoGenreRows).filter((genre) => genre.name !== 'Sin género').map((genre) => (
+                  <label key={genre.id} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <input type="checkbox" checked={bulkGenreIds.includes(genre.id)}
+                      onChange={(event) => setBulkGenreIds((previous) => event.target.checked
+                        ? [...previous, genre.id] : previous.filter((id) => id !== genre.id))}
+                      className="h-3.5 w-3.5 rounded accent-blue-600" />
+                    <span>{genre.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500">Deja todos los géneros desmarcados para guardar los elementos como «Sin género».</p>
+            </div>
+            {section === 'videos' && (
+              <div>
+                <label htmlFor="bulk-music-video-type" className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">Tipo de vídeo musical</label>
+                <select id="bulk-music-video-type" value={bulkVideoType} onChange={(event) => setBulkVideoType(event.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-[#060913]">
+                  <option value="">Sin especificar / limpiar tipo</option>
+                  {MUSIC_VIDEO_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                </select>
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowBulkGenreEditor(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-700">Cancelar</button>
+              <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Guardar clasificación</button>
+            </div>
+          </form>
         </div>
       )}
 

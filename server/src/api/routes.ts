@@ -33,6 +33,7 @@ import { isPathInsideAnyDirectory, isPathInsideDirectory, sanitizeFolderInput } 
 import { MemoryRateLimiter } from '../security/rateLimit.ts';
 import { streamFileWithRange } from '../streaming/rangeStreamer.ts';
 import { convertSubtitleFileToVtt } from '../streaming/subtitleService.ts';
+import { makeGenreSlug, MUSIC_VIDEO_TYPES, setManualMediaGenres } from '../libraries/musicVideoCatalog.ts';
 import {
   clearPlaybackHeartbeat,
   detectLanAddresses,
@@ -1176,9 +1177,396 @@ export function registerApiRoutes(
     return { series: db.prepare('SELECT * FROM Series WHERE id = ?').get(id) };
   });
 
+
+  // ==================== MUSIC & MUSIC-VIDEO GENRES ====================
+  app.get('/api/catalog/genres', { preHandler: requireAuth }, async (req) => {
+    const scope = String((req.query as { scope?: string }).scope || 'music');
+    if (scope !== 'music' && scope !== 'video') return { genres: [] };
+    const mediaType = scope === 'music' ? 'music' : 'video';
+    const libraries = db.prepare('SELECT id FROM Libraries').all() as Array<{ id: number }>;
+    const allowedIds = libraries.map((item) => item.id).filter((id) => canAccessLibrary(req.zyUser!, id));
+    if (allowedIds.length === 0) return { genres: [] };
+    const placeholders = allowedIds.map(() => '?').join(',');
+    const musicVideoOnlyFilter = scope === 'video' ? `
+         AND (
+           EXISTS (SELECT 1 FROM Libraries l WHERE l.id = m.library_id AND (
+             LOWER(l.category) LIKE '%music video%' OR LOWER(l.category) LIKE '%videoclip%'
+             OR LOWER(l.category) LIKE '%videos musicales%' OR LOWER(l.category) LIKE '%vídeos musicales%'
+             OR LOWER(l.category) LIKE '%música%' OR LOWER(l.category) LIKE '%musica%'
+           ))
+           OR m.music_video_type <> ''
+           OR EXISTS (SELECT 1 FROM MediaGenreAssignments a2 JOIN MusicVideoGenres g2 ON g2.id = a2.genre_id
+                      WHERE a2.media_file_id = m.id AND g2.scope = 'video')
+           OR EXISTS (SELECT 1 FROM MediaGenreOverrides o WHERE o.media_file_id = m.id)
+           OR EXISTS (SELECT 1 FROM MusicVideoLinks ml WHERE ml.video_media_id = m.id)
+         )` : '';
+    const rows = db.prepare(
+      `SELECT g.id, g.scope, g.name, g.slug, g.image_path, g.sort_order, g.is_custom,
+              COUNT(DISTINCT m.id) AS media_count
+       FROM MusicVideoGenres g
+       LEFT JOIN MediaGenreAssignments a ON a.genre_id = g.id
+       LEFT JOIN MediaFiles m ON m.id = a.media_file_id AND m.media_type = ? AND m.is_missing = 0
+         AND m.library_id IN (${placeholders}) ${musicVideoOnlyFilter}
+       WHERE g.scope = ?
+       GROUP BY g.id
+       ORDER BY g.sort_order, g.name`
+    ).all(mediaType, ...allowedIds, scope) as Array<Record<string, unknown>>;
+    const unclassified = db.prepare(
+      `SELECT COUNT(*) AS total FROM MediaFiles m
+       WHERE m.media_type = ? AND m.is_missing = 0 AND m.library_id IN (${placeholders}) ${musicVideoOnlyFilter}
+         AND NOT EXISTS (
+           SELECT 1 FROM MediaGenreAssignments a
+           JOIN MusicVideoGenres g ON g.id = a.genre_id AND g.scope = ?
+           WHERE a.media_file_id = m.id
+         )`
+    ).get(mediaType, ...allowedIds, scope) as { total: number };
+    return {
+      genres: rows.map((row) => ({
+        ...row,
+        media_count: String(row.name) === 'Sin género' ? Number(unclassified.total) : Number(row.media_count),
+        image_url: row.image_path ? '/api/catalog/genres/' + row.id + '/image' : '',
+      })),
+    };
+  });
+
+  app.get('/api/catalog/genres/:id/image', async (req, reply) => {
+    const user = authenticateRequest(req, true);
+    if (!user) return reply.code(401).send({ error: 'No autorizado' });
+    const id = Number((req.params as { id: string }).id);
+    const genre = db.prepare('SELECT image_path FROM MusicVideoGenres WHERE id = ?').get(id) as { image_path: string } | undefined;
+    const imagePath = String(genre?.image_path || '');
+    if (!imagePath || !isPathInsideDirectory(imagePath, getThumbnailsDir()) || !fs.existsSync(imagePath)) {
+      return reply.code(404).send({ error: 'Imagen del género no encontrada' });
+    }
+    reply.header('Content-Type', 'image/jpeg');
+    reply.header('Cache-Control', 'private, max-age=86400');
+    return reply.send(fs.createReadStream(imagePath));
+  });
+
+  app.get('/api/admin/music-genres', { preHandler: requireAdmin }, async () => {
+    const genres = db.prepare(
+      `SELECT g.id, g.scope, g.name, g.slug, g.image_path, g.sort_order, g.is_custom,
+              (SELECT COUNT(DISTINCT a.media_file_id) FROM MediaGenreAssignments a
+               JOIN MediaFiles m ON m.id = a.media_file_id
+               WHERE a.genre_id = g.id AND m.is_missing = 0) AS media_count
+       FROM MusicVideoGenres g ORDER BY g.scope, g.sort_order, g.name`
+    ).all();
+    const pending = db.prepare(
+      `SELECT m.media_type, COUNT(*) AS total FROM MediaFiles m
+       WHERE m.is_missing = 0 AND m.media_type IN ('music','video')
+         AND NOT EXISTS (SELECT 1 FROM MediaGenreAssignments a WHERE a.media_file_id = m.id)
+         AND NOT EXISTS (SELECT 1 FROM MediaGenreOverrides o WHERE o.media_file_id = m.id)
+       GROUP BY m.media_type`
+    ).all();
+    return { genres, pending };
+  });
+
+  app.post('/api/admin/music-genres', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as { scope?: string; name?: string };
+    const scope = String(body.scope || '');
+    const name = String(body.name || '').trim().slice(0, 80);
+    const slug = makeGenreSlug(name);
+    if ((scope !== 'music' && scope !== 'video') || !name || !slug || name.toLowerCase() === 'sin género') {
+      return reply.code(400).send({ error: 'Indica un nombre válido y el ámbito Música o Vídeos' });
+    }
+    try {
+      const result = db.prepare(
+        'INSERT INTO MusicVideoGenres (scope, name, slug, is_custom) VALUES (?, ?, ?, 1)'
+      ).run(scope, name, slug);
+      logActivity(db, req.zyUser!.id, 'music_genre_created', 'catalog', 'Género ' + name + ' creado en ' + scope, req.ip);
+      return { genre: db.prepare('SELECT * FROM MusicVideoGenres WHERE id = ?').get(Number(result.lastInsertRowid)) };
+    } catch {
+      return reply.code(409).send({ error: 'Ya existe un género con ese nombre en esta sección' });
+    }
+  });
+
+  app.patch('/api/admin/music-genres/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { name?: string; sortOrder?: number };
+    const current = db.prepare('SELECT id, scope, name FROM MusicVideoGenres WHERE id = ?').get(id) as
+      | { id: number; scope: string; name: string } | undefined;
+    if (!current) return reply.code(404).send({ error: 'Género no encontrado' });
+    const name = body.name === undefined ? current.name : String(body.name).trim().slice(0, 80);
+    if (!name || (current.name === 'Sin género' && name !== current.name)) {
+      return reply.code(400).send({ error: 'El nombre indicado no es válido' });
+    }
+    try {
+      db.prepare(
+        "UPDATE MusicVideoGenres SET name = ?, slug = ?, sort_order = COALESCE(?, sort_order), updated_at = datetime('now') WHERE id = ?"
+      ).run(name, makeGenreSlug(name), body.sortOrder !== undefined ? Math.max(0, Math.min(999, Math.floor(Number(body.sortOrder) || 0))) : null, id);
+      return { genre: db.prepare('SELECT * FROM MusicVideoGenres WHERE id = ?').get(id) };
+    } catch {
+      return reply.code(409).send({ error: 'Ya existe un género con ese nombre' });
+    }
+  });
+
+  app.delete('/api/admin/music-genres/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const genre = db.prepare('SELECT id, name FROM MusicVideoGenres WHERE id = ?').get(id) as
+      | { id: number; name: string } | undefined;
+    if (!genre) return reply.code(404).send({ error: 'Género no encontrado' });
+    if (genre.name === 'Sin género') return reply.code(400).send({ error: 'No se puede eliminar la categoría Sin género' });
+    const mediaRows = db.prepare('SELECT media_file_id FROM MediaGenreAssignments WHERE genre_id = ?').all(id) as Array<{ media_file_id: number }>;
+    db.exec('BEGIN');
+    try {
+      const override = db.prepare("INSERT INTO MediaGenreOverrides (media_file_id, updated_at) VALUES (?, datetime('now')) ON CONFLICT(media_file_id) DO UPDATE SET updated_at = datetime('now')");
+      for (const row of mediaRows) override.run(row.media_file_id);
+      db.prepare('DELETE FROM MusicVideoGenres WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    logActivity(db, req.zyUser!.id, 'music_genre_deleted', 'catalog', 'Género ' + genre.name + ' eliminado; contenido conservado sin clasificación', req.ip);
+    return { ok: true, affectedMedia: mediaRows.length };
+  });
+
+  app.put('/api/admin/music-genres/:id/image', { preHandler: requireAdmin, bodyLimit: 15 * 1024 * 1024 }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!db.prepare('SELECT id FROM MusicVideoGenres WHERE id = ?').get(id)) {
+      return reply.code(404).send({ error: 'Género no encontrado' });
+    }
+    const body = (req.body || {}) as { base64Data?: string };
+    const encoded = String(body.base64Data || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    if (!encoded || encoded.length > 14_000_000) return reply.code(413).send({ error: 'Selecciona una imagen de hasta 10 MB' });
+    const image = Buffer.from(encoded, 'base64');
+    const isJpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+    const isPng = image.length >= 8 && image.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    const isWebp = image.length >= 12 && image.toString('ascii',0,4) === 'RIFF' && image.toString('ascii',8,12) === 'WEBP';
+    if (image.length > 10 * 1024 * 1024 || (!isJpeg && !isPng && !isWebp)) {
+      return reply.code(415).send({ error: 'Imagen no compatible. Utiliza JPG, PNG o WebP de hasta 10 MB.' });
+    }
+    const thumbsDir = getThumbnailsDir();
+    fs.mkdirSync(thumbsDir, { recursive: true });
+    const ext = isJpeg ? '.jpg' : isPng ? '.png' : '.webp';
+    const temp = path.join(thumbsDir, 'genre-upload-' + randomUUID() + ext);
+    const output = path.join(thumbsDir, 'genre_' + id + '.jpg');
+    try {
+      fs.writeFileSync(temp, image, { flag: 'wx' });
+      const generated = await generatePosterFromImage(temp, output);
+      if (!generated) return reply.code(400).send({ error: 'No se pudo procesar la imagen' });
+      db.prepare('UPDATE MusicVideoGenres SET image_path = ?, updated_at = datetime(\'now\') WHERE id = ?').run(generated, id);
+      return { ok: true, imageUrl: '/api/catalog/genres/' + id + '/image' };
+    } finally {
+      try { if (fs.existsSync(temp)) fs.unlinkSync(temp); } catch { /* best effort */ }
+    }
+  });
+
+  app.post('/api/admin/music-genres/bulk-assign', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as { scope?: string; mediaIds?: number[]; genreIds?: number[]; videoType?: string };
+    const scope = String(body.scope || '');
+    if (scope !== 'music' && scope !== 'video') return reply.code(400).send({ error: 'Ámbito inválido' });
+    const mediaIds = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))] : [];
+    const genreIds = Array.isArray(body.genreIds) ? [...new Set(body.genreIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))] : [];
+    if (mediaIds.length === 0 || mediaIds.length > 500 || genreIds.length > 20) {
+      return reply.code(400).send({ error: 'Selecciona entre 1 y 500 elementos y hasta 20 géneros' });
+    }
+    const expectedType = scope === 'music' ? 'music' : 'video';
+    const media = db.prepare('SELECT id FROM MediaFiles WHERE media_type = ? AND is_missing = 0 AND id IN (' + mediaIds.map(() => '?').join(',') + ')').all(expectedType, ...mediaIds) as Array<{ id: number }>;
+    if (media.length !== mediaIds.length) return reply.code(400).send({ error: 'La selección contiene archivos no válidos para este ámbito' });
+    const genres = genreIds.length
+      ? db.prepare("SELECT id FROM MusicVideoGenres WHERE scope = ? AND name <> 'Sin género' AND id IN (" + genreIds.map(() => '?').join(',') + ")").all(scope, ...genreIds) as Array<{ id: number }>
+      : [];
+    if (genres.length !== genreIds.length) return reply.code(400).send({ error: 'Uno o más géneros no pertenecen a esta sección' });
+    if (scope === 'video' && body.videoType !== undefined &&
+        !['', ...MUSIC_VIDEO_TYPES].includes(String(body.videoType))) {
+      return reply.code(400).send({ error: 'Tipo de vídeo musical no válido' });
+    }
+
+    db.exec('BEGIN');
+    try {
+      for (const item of media) setManualMediaGenres(db, item.id, scope, genreIds);
+      if (scope === 'video' && body.videoType !== undefined) {
+        const updateType = db.prepare('UPDATE MediaFiles SET music_video_type = ? WHERE id = ?');
+        for (const item of media) updateType.run(String(body.videoType), item.id);
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return { ok: true, updated: media.length };
+  });
+
+
+  app.get('/api/admin/music-video-candidates', { preHandler: requireAdmin }, async (req) => {
+    const query = req.query as { kind?: string; q?: string };
+    const kind = query.kind === 'video' ? 'video' : 'music';
+    const search = String(query.q || '').trim().toLocaleLowerCase().slice(0, 120);
+    const where = ['m.media_type = ?', 'm.is_missing = 0'];
+    const params: Array<string | number> = [kind];
+    if (search) {
+      where.push("(LOWER(m.file_name) LIKE ? OR LOWER(COALESCE(m.metadata_json,'')) LIKE ?)");
+      const like = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+      params.push(like, like);
+    }
+    const rows = db.prepare(
+      `SELECT m.id, m.file_name, m.metadata_json, m.media_type, m.music_video_type, m.library_id,
+              COALESCE((SELECT json_group_array(g.name) FROM MediaGenreAssignments a
+                JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = m.id), '[]') AS genres_json,
+              COALESCE((SELECT video_media_id FROM MusicVideoLinks WHERE song_media_id = m.id),
+                       (SELECT song_media_id FROM MusicVideoLinks WHERE video_media_id = m.id)) AS linked_media_file_id,
+              idx.title AS indexed_title, idx.artist AS indexed_artist,
+              EXISTS (SELECT 1 FROM MediaGenreOverrides o WHERE o.media_file_id = m.id) AS has_manual_override
+       FROM MediaFiles m
+       LEFT JOIN MusicVideoMetadataIndex idx ON idx.media_file_id = m.id
+       WHERE ${where.join(' AND ')}
+       ORDER BY COALESCE(idx.artist, ''), COALESCE(idx.title, ''), m.file_name
+       LIMIT 300`
+    ).all(...params) as Array<Record<string, unknown>>;
+    return { items: rows };
+  });
+
+  app.post('/api/admin/music-video-links', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body || {}) as { songMediaId?: number; videoMediaId?: number };
+    const songId = Number(body.songMediaId);
+    const videoId = Number(body.videoMediaId);
+    const song = db.prepare("SELECT id FROM MediaFiles WHERE id = ? AND media_type = 'music' AND is_missing = 0").get(songId);
+    const video = db.prepare("SELECT id FROM MediaFiles WHERE id = ? AND media_type = 'video' AND is_missing = 0").get(videoId);
+    if (!song || !video || songId === videoId) return reply.code(400).send({ error: 'Selecciona una canción y un videoclip válidos' });
+    db.exec('BEGIN');
+    try {
+      const conflicts = db.prepare(
+        'SELECT song_media_id, video_media_id FROM MusicVideoLinks WHERE song_media_id = ? OR video_media_id = ?'
+      ).all(songId, videoId) as Array<{ song_media_id: number; video_media_id: number }>;
+      const markOverride = db.prepare(
+        "INSERT OR IGNORE INTO MusicVideoLinkOverrides (media_file_id) VALUES (?)"
+      );
+      for (const conflict of conflicts) {
+        markOverride.run(conflict.song_media_id);
+        markOverride.run(conflict.video_media_id);
+      }
+      db.prepare('DELETE FROM MusicVideoLinks WHERE song_media_id = ? OR video_media_id = ?').run(songId, videoId);
+      db.prepare('DELETE FROM MusicVideoLinkOverrides WHERE media_file_id IN (?, ?)').run(songId, videoId);
+      db.prepare("INSERT INTO MusicVideoLinks (song_media_id, video_media_id, source) VALUES (?, ?, 'manual')").run(songId, videoId);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return { ok: true };
+  });
+
+  app.delete('/api/admin/music-video-links/:songMediaId', { preHandler: requireAdmin }, async (req, reply) => {
+    const songId = Number((req.params as { songMediaId: string }).songMediaId);
+    const existing = db.prepare('SELECT song_media_id, video_media_id FROM MusicVideoLinks WHERE song_media_id = ?').get(songId) as
+      | { song_media_id: number; video_media_id: number } | undefined;
+    if (!existing) return { ok: false };
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM MusicVideoLinks WHERE song_media_id = ?').run(songId);
+      const markOverride = db.prepare("INSERT OR IGNORE INTO MusicVideoLinkOverrides (media_file_id) VALUES (?)");
+      markOverride.run(existing.song_media_id);
+      markOverride.run(existing.video_media_id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return { ok: true };
+  });
+
+  // User-owned music playlists. Favorites and playback history remain in their existing per-user tables.
+  app.get('/api/user/music-playlists', { preHandler: requireAuth }, async (req) => {
+    const userId = req.zyUser!.id;
+    const playlists = db.prepare(
+      'SELECT id, name, description, created_at, updated_at FROM UserMusicPlaylists WHERE user_id = ? ORDER BY updated_at DESC'
+    ).all(userId) as Array<Record<string, unknown>>;
+    return {
+      playlists: playlists.map((playlist) => ({
+        ...playlist,
+        items: db.prepare(
+          `SELECT m.id, m.library_id, m.file_name, m.relative_path, m.duration_sec, m.thumbnail_path, m.metadata_json, m.media_type
+           FROM UserMusicPlaylistItems i JOIN MediaFiles m ON m.id = i.media_file_id
+           WHERE i.playlist_id = ? AND m.media_type = 'music' AND m.is_missing = 0
+           ORDER BY i.position, i.added_at`
+        ).all(Number(playlist.id)).filter((item) => {
+          const row = item as { library_id: number };
+          return canAccessLibrary(req.zyUser!, row.library_id);
+        }),
+      })),
+    };
+  });
+
+  app.post('/api/user/music-playlists', { preHandler: requireAuth }, async (req, reply) => {
+    const body = (req.body || {}) as { name?: string; description?: string };
+    const name = String(body.name || '').trim().slice(0, 100);
+    if (!name) return reply.code(400).send({ error: 'El nombre de la lista es obligatorio' });
+    try {
+      const result = db.prepare('INSERT INTO UserMusicPlaylists (user_id, name, description) VALUES (?, ?, ?)').run(
+        req.zyUser!.id, name, String(body.description || '').slice(0, 500)
+      );
+      return { playlist: db.prepare('SELECT id, name, description, created_at, updated_at FROM UserMusicPlaylists WHERE id = ?').get(Number(result.lastInsertRowid)) };
+    } catch {
+      return reply.code(409).send({ error: 'Ya tienes una lista con ese nombre' });
+    }
+  });
+
+  app.patch('/api/user/music-playlists/:id', { preHandler: requireAuth }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { name?: string; description?: string };
+    const current = db.prepare('SELECT id FROM UserMusicPlaylists WHERE id = ? AND user_id = ?').get(id, req.zyUser!.id);
+    if (!current) return reply.code(404).send({ error: 'Lista no encontrada' });
+    if (body.name !== undefined && !String(body.name).trim()) return reply.code(400).send({ error: 'El nombre no puede quedar vacío' });
+    try {
+      db.prepare("UPDATE UserMusicPlaylists SET name = COALESCE(?, name), description = COALESCE(?, description), updated_at = datetime('now') WHERE id = ?")
+        .run(body.name !== undefined ? String(body.name).trim().slice(0, 100) : null, body.description !== undefined ? String(body.description).slice(0, 500) : null, id);
+      return { playlist: db.prepare('SELECT id, name, description, created_at, updated_at FROM UserMusicPlaylists WHERE id = ?').get(id) };
+    } catch {
+      return reply.code(409).send({ error: 'Ya existe otra lista con ese nombre' });
+    }
+  });
+
+  app.delete('/api/user/music-playlists/:id', { preHandler: requireAuth }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const result = db.prepare('DELETE FROM UserMusicPlaylists WHERE id = ? AND user_id = ?').run(id, req.zyUser!.id);
+    if (Number(result.changes) === 0) return reply.code(404).send({ error: 'Lista no encontrada' });
+    return { ok: true };
+  });
+
+  app.post('/api/user/music-playlists/:id/items', { preHandler: requireAuth }, async (req, reply) => {
+    const playlistId = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { mediaFileId?: number };
+    const mediaId = Number(body.mediaFileId);
+    const playlist = db.prepare('SELECT id FROM UserMusicPlaylists WHERE id = ? AND user_id = ?').get(playlistId, req.zyUser!.id);
+    const media = db.prepare("SELECT id, library_id FROM MediaFiles WHERE id = ? AND media_type = 'music' AND is_missing = 0").get(mediaId) as { id: number; library_id: number } | undefined;
+    if (!playlist) return reply.code(404).send({ error: 'Lista no encontrada' });
+    if (!media || !canAccessLibrary(req.zyUser!, media.library_id)) return reply.code(404).send({ error: 'Canción no disponible' });
+    const row = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next_position FROM UserMusicPlaylistItems WHERE playlist_id = ?').get(playlistId) as { next_position: number };
+    db.prepare('INSERT OR IGNORE INTO UserMusicPlaylistItems (playlist_id, media_file_id, position) VALUES (?, ?, ?)').run(playlistId, mediaId, row.next_position);
+    db.prepare("UPDATE UserMusicPlaylists SET updated_at = datetime('now') WHERE id = ?").run(playlistId);
+    return { ok: true };
+  });
+
+  app.delete('/api/user/music-playlists/:id/items/:mediaFileId', { preHandler: requireAuth }, async (req, reply) => {
+    const params = req.params as { id: string; mediaFileId: string };
+    const playlistId = Number(params.id);
+    const mediaId = Number(params.mediaFileId);
+    const playlist = db.prepare('SELECT id FROM UserMusicPlaylists WHERE id = ? AND user_id = ?').get(playlistId, req.zyUser!.id);
+    if (!playlist) return reply.code(404).send({ error: 'Lista no encontrada' });
+    db.prepare('DELETE FROM UserMusicPlaylistItems WHERE playlist_id = ? AND media_file_id = ?').run(playlistId, mediaId);
+    return { ok: true };
+  });
+
+  app.patch('/api/user/music-playlists/:id/items/order', { preHandler: requireAuth }, async (req, reply) => {
+    const playlistId = Number((req.params as { id: string }).id);
+    const body = (req.body || {}) as { mediaFileIds?: number[] };
+    const playlist = db.prepare('SELECT id FROM UserMusicPlaylists WHERE id = ? AND user_id = ?').get(playlistId, req.zyUser!.id);
+    if (!playlist) return reply.code(404).send({ error: 'Lista no encontrada' });
+    const ids = Array.isArray(body.mediaFileIds) ? body.mediaFileIds.map(Number) : [];
+    const existing = db.prepare('SELECT media_file_id FROM UserMusicPlaylistItems WHERE playlist_id = ?').all(playlistId) as Array<{ media_file_id: number }>;
+    const valid = new Set(existing.map((row) => row.media_file_id));
+    if (ids.length !== valid.size || ids.some((id) => !valid.has(id)) || new Set(ids).size !== ids.length) {
+      return reply.code(400).send({ error: 'El orden debe incluir exactamente todas las canciones de la lista' });
+    }
+    const update = db.prepare('UPDATE UserMusicPlaylistItems SET position = ? WHERE playlist_id = ? AND media_file_id = ?');
+    ids.forEach((id, index) => update.run(index, playlistId, id));
+    return { ok: true };
+  });
+
   app.get('/api/catalog/media', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
-    const q = (req.query as { type?: string; libraryId?: string; q?: string; page?: string; limit?: string });
+    const q = (req.query as { type?: string; libraryId?: string; q?: string; page?: string; limit?: string; musicVideos?: string });
     const requestedLimit = Number(q.limit);
     const limit = Number.isFinite(requestedLimit) ? Math.min(200, Math.max(1, Math.floor(requestedLimit))) : 60;
     const requestedPage = Number(q.page);
@@ -1206,6 +1594,26 @@ export function registerApiRoutes(
       where.push('m.media_type = ?');
       whereParams.push(q.type);
     }
+    if (q.type === 'video' && q.musicVideos === '1') {
+      // The Videos section is exclusively for musical content. General/personal
+      // videos remain indexed and can be reviewed by admins via the candidate endpoint.
+      where.push(`(
+        LOWER(l.category) LIKE '%music video%'
+        OR LOWER(l.category) LIKE '%videoclip%'
+        OR LOWER(l.category) LIKE '%videos musicales%'
+        OR LOWER(l.category) LIKE '%vídeos musicales%'
+        OR LOWER(l.category) LIKE '%música%'
+        OR LOWER(l.category) LIKE '%musica%'
+        OR m.music_video_type <> ''
+        OR EXISTS (
+          SELECT 1 FROM MediaGenreAssignments ga
+          JOIN MusicVideoGenres gg ON gg.id = ga.genre_id
+          WHERE ga.media_file_id = m.id AND gg.scope = 'video'
+        )
+        OR EXISTS (SELECT 1 FROM MediaGenreOverrides mo WHERE mo.media_file_id = m.id)
+        OR EXISTS (SELECT 1 FROM MusicVideoLinks ml WHERE ml.video_media_id = m.id)
+      )`);
+    }
 
     if (q.libraryId) {
       const libraryId = Number(q.libraryId);
@@ -1223,8 +1631,13 @@ export function registerApiRoutes(
         OR LOWER(COALESCE(mv.title, '')) LIKE ? ESCAPE '\\'
         OR LOWER(COALESCE(sr.title, '')) LIKE ? ESCAPE '\\'
         OR LOWER(COALESCE(ep.title, '')) LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(m.metadata_json, '')) LIKE ? ESCAPE '\\'
+        OR EXISTS (
+          SELECT 1 FROM MediaGenreAssignments ga JOIN MusicVideoGenres gg ON gg.id = ga.genre_id
+          WHERE ga.media_file_id = m.id AND LOWER(gg.name) LIKE ? ESCAPE '\\'
+        )
       )`);
-      whereParams.push(like, like, like, like);
+      whereParams.push(like, like, like, like, like, like);
     }
 
     const from = `FROM MediaFiles m
@@ -1238,6 +1651,16 @@ export function registerApiRoutes(
     const items = db
       .prepare(
         `SELECT m.*, l.name as library_name, l.category as library_category,
+                COALESCE((SELECT json_group_array(g.name) FROM MediaGenreAssignments a
+                  JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = m.id), '[]') AS genres_json,
+                COALESCE(
+                  (SELECT ml.video_media_id FROM MusicVideoLinks ml
+                   JOIN MediaFiles linked ON linked.id = ml.video_media_id
+                   WHERE ml.song_media_id = m.id AND linked.is_missing = 0 AND linked.library_id IN (${placeholders})),
+                  (SELECT ml.song_media_id FROM MusicVideoLinks ml
+                   JOIN MediaFiles linked ON linked.id = ml.song_media_id
+                   WHERE ml.video_media_id = m.id AND linked.is_missing = 0 AND linked.library_id IN (${placeholders}))
+                ) AS linked_media_file_id,
                 mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
                 ep.title as episode_title, ep.season_number, ep.episode_number, sr.title as series_title,
                 (SELECT position_sec FROM PlaybackHistory h WHERE h.user_id = ? AND h.media_file_id = m.id ORDER BY h.last_played_at DESC LIMIT 1) as position_sec,
@@ -1247,7 +1670,7 @@ export function registerApiRoutes(
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(user.id, user.id, user.id, ...whereParams, limit, offset);
+      .all(...allowedIds, ...allowedIds, user.id, user.id, user.id, ...whereParams, limit, offset);
 
     return { total: Number(totalRow.total) || 0, items };
   });
@@ -1299,9 +1722,18 @@ export function registerApiRoutes(
       String(check.media.video_codec),
       String(check.media.audio_codec)
     );
+    const linkedMedia = db.prepare(
+      `SELECT CASE WHEN song_media_id = ? THEN video_media_id ELSE song_media_id END AS media_file_id
+       FROM MusicVideoLinks WHERE song_media_id = ? OR video_media_id = ?`
+    ).get(id, id, id) as { media_file_id: number } | undefined;
+    const linkedMediaFileId = linkedMedia &&
+      assertMediaFileAccessible(req.zyUser!, Number(linkedMedia.media_file_id)).ok
+      ? Number(linkedMedia.media_file_id)
+      : null;
 
     return {
       media: check.media,
+      linkedMediaFileId,
       movie,
       episode,
       nextEpisode,

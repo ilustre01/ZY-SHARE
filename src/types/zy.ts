@@ -91,6 +91,9 @@ export interface MediaItem {
   container: string;
   thumbnail_path: string;
   metadata_json?: string;
+  genres_json?: string;
+  music_video_type?: string;
+  linked_media_file_id?: number | null;
   subtitles_json: string;
   play_count: number;
   movie_id?: number;
@@ -302,4 +305,5 @@ export type AppSection =
   | 'security'
   | 'backups'
   | 'diagnostics'
-  | 'settings';
+  | 'settings'
+  | 'genres';

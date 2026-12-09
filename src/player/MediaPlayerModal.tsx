@@ -39,6 +39,7 @@ interface MediaPlayerModalProps {
 
 interface MediaDetailPayload {
   media: MediaItem;
+  linkedMediaFileId?: number | null;
   movie?: { title: string; overview: string; year: number | null; resolution: string } | null;
   episode?: {
     title: string;
@@ -144,11 +145,20 @@ export function MediaPlayerModal({
     };
   }, [mediaId]);
 
+  const mediaMetadata = (() => {
+    try {
+      return detail?.media.metadata_json ? JSON.parse(detail.media.metadata_json) as Record<string, string> : {};
+    } catch {
+      return {};
+    }
+  })();
+  const mediaArtist = mediaMetadata.album_artist || mediaMetadata.artist || mediaMetadata.performer || '';
+  const metadataTitle = mediaMetadata.title || detail?.media.file_name.replace(/\.[^.]+$/, '') || '';
   const title = detail
     ? detail.movie?.title ||
       (detail.episode
         ? `${detail.episode.series_title} · T${detail.episode.season_number}E${detail.episode.episode_number} — ${detail.episode.title}`
-        : detail.media.file_name)
+        : (detail.media.media_type === 'music' || detail.media.media_type === 'video' ? metadataTitle : detail.media.file_name))
     : 'Cargando...';
 
   function saveProgress(pos: number, dur: number, completed = false) {
@@ -443,6 +453,7 @@ export function MediaPlayerModal({
           <h2 className="font-display text-base font-semibold text-white truncate">{title}</h2>
           {detail && (
             <p className="text-xs text-slate-400 tabular-nums">
+              {(detail.media.media_type === 'music' || detail.media.media_type === 'video') && mediaArtist ? <>{mediaArtist}{' · '}</> : null}
               {detail.media.extension.toUpperCase().replace('.', '')}
               {' · '}
               {formatBytes(detail.media.size_bytes)}
@@ -455,6 +466,15 @@ export function MediaPlayerModal({
         <div className="flex items-center gap-2 shrink-0">
           {detail && (
             <>
+              {detail.linkedMediaFileId && (
+                <button
+                  type="button"
+                  onClick={() => switchToMedia(Number(detail.linkedMediaFileId))}
+                  className="rounded-lg border border-violet-400/30 px-3 py-2 text-xs font-semibold text-violet-200 transition-colors hover:bg-violet-500/15"
+                >
+                  {isMusic ? 'Ver videoclip' : 'Escuchar canción'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleFavorite}

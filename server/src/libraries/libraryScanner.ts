@@ -13,6 +13,7 @@ import {
 import { parseEpisodeFilename, parseMovieFilename } from './filenameParser.ts';
 import { inferMovieGenres } from './genreClassifier.ts';
 import { inferSeriesGenres } from './seriesGenreClassifier.ts';
+import { syncMusicVideoMetadata } from './musicVideoCatalog.ts';
 import { normalizeSubtitleLanguageCode } from '../../../shared/subtitleLanguages.ts';
 
 const VIDEO_EXTS = new Set([
@@ -453,6 +454,8 @@ async function scanSourceInternal(
       const needsSeriesGenreProbe = mediaType === 'episode' &&
         !hasGenreEntries(seriesGenreRow?.genres_json) &&
         !hasCompletedSeriesGenreProbe(existing.metadata_json);
+      const needsMusicVideoProbe = (mediaType === 'music' || mediaType === 'video') &&
+        !hasCompletedMusicVideoProbe(existing.metadata_json);
       const sidecar = mediaType === 'movie'
         ? findMovieArtworkForFile(fullPath)
         : mediaType === 'episode'
@@ -500,7 +503,7 @@ async function scanSourceInternal(
       }
 
       if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) ||
-          needsMovieGenreProbe || needsSeriesGenreProbe || sidecarIsNewer || seriesArtworkIsNewer) {
+          needsMovieGenreProbe || needsSeriesGenreProbe || needsMusicVideoProbe || sidecarIsNewer || seriesArtworkIsNewer) {
         if (options.queueMetadata !== false) enqueueProbe(db, existing.id, fullPath, mediaType);
       }
       continue;
@@ -608,6 +611,16 @@ function hasCompletedGenreProbe(metadataJson: string | undefined): boolean {
   try {
     const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
     return metadata.__zy_genres_checked === '1';
+  } catch {
+    return false;
+  }
+}
+
+function hasCompletedMusicVideoProbe(metadataJson: string | undefined): boolean {
+  if (!metadataJson) return false;
+  try {
+    const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
+    return metadata.__zy_music_video_checked === '1';
   } catch {
     return false;
   }
@@ -752,9 +765,12 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
             ? { ...info.metadata, __zy_genres_checked: '1' }
             : job.mediaType === 'episode'
               ? { ...info.metadata, __zy_series_genres_checked: '1' }
-              : info.metadata;
+              : job.mediaType === 'music' || job.mediaType === 'video'
+                ? { ...info.metadata, __zy_music_video_checked: '1' }
+                : info.metadata;
           db.prepare("UPDATE MediaFiles SET duration_sec = ?, width = ?, height = ?, video_codec = ?, audio_codec = ?, bitrate = ?, container = ?, metadata_json = ?, updated_at = datetime('now') WHERE id = ?")
             .run(info.durationSec, info.width, info.height, info.videoCodec, info.audioCodec, info.bitrate, info.container, JSON.stringify(storedMetadata), job.mediaId);
+          syncMusicVideoMetadata(db, job.mediaId, job.mediaType, info.metadata);
           if (job.mediaType === 'movie') {
             const inferredGenres = inferMovieGenres(job.filePath, info.metadata);
             if (inferredGenres.length > 0) {
@@ -772,6 +788,16 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
           db.prepare('UPDATE Movies SET duration_sec = ?, resolution = ? WHERE media_file_id = ?').run(info.durationSec, resolution, job.mediaId);
           db.prepare('UPDATE Episodes SET duration_sec = ? WHERE media_file_id = ?').run(info.durationSec, job.mediaId);
         }
+      } else if (job.mediaType === 'music' || job.mediaType === 'video') {
+        // Filename-only mode has no tag probe to run. Mark the pass as checked
+        // so large libraries do not enqueue the same item on every rescan.
+        const row = db.prepare('SELECT metadata_json FROM MediaFiles WHERE id = ?').get(job.mediaId) as { metadata_json: string } | undefined;
+        let previous: Record<string, string> = {};
+        try { previous = JSON.parse(String(row?.metadata_json || '{}')) as Record<string, string>; } catch { previous = {}; }
+        const tags = Object.fromEntries(Object.entries(previous).filter(([key]) => !key.startsWith('__zy_')));
+        db.prepare("UPDATE MediaFiles SET metadata_json = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(JSON.stringify({ ...previous, __zy_music_video_checked: '1' }), job.mediaId);
+        syncMusicVideoMetadata(db, job.mediaId, job.mediaType, tags);
       }
       const thumbPath = await generateThumbnailForMedia(job.mediaId, job.filePath, job.mediaType, duration);
       if (thumbPath) {
