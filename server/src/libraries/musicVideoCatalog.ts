@@ -16,6 +16,21 @@ const GENRE_ALIASES: Record<string, string[]> = {
   'musica latina': ['latin', 'latin music'],
 };
 
+const ID3_GENRE_INDEX: Record<string, string> = {
+  '0': 'Blues',
+  '1': 'Rock',
+  '7': 'Hip-Hop',
+  '8': 'Jazz',
+  '12': 'Otros',
+  '13': 'Pop',
+  '14': 'R&B',
+  '15': 'Rap',
+  '16': 'Reggae',
+  '17': 'Rock',
+  '18': 'Techno',
+  '32': 'Música clásica',
+};
+
 function firstTag(metadata: Record<string, string>, keys: string[]): string {
   for (const [key, rawValue] of Object.entries(metadata)) {
     if (!keys.includes(key.toLowerCase())) continue;
@@ -31,7 +46,13 @@ export function normalizeMusicMatchKey(value: string): string {
 
 export function classifyGenreNames(rawGenreText: string, availableNames: string[]): string[] {
   if (!rawGenreText.trim()) return [];
-  const tokens = rawGenreText.split(/[;,|/]+/).map(normalizeMusicMatchKey).filter(Boolean);
+  const tokens = rawGenreText.split(/[;,|/]+/).map((token) => {
+    const normalized = normalizeMusicMatchKey(token);
+    const id3Index = normalized.match(/^\\(?([0-9]{1,3})\\)?$/)?.[1];
+    return id3Index && ID3_GENRE_INDEX[id3Index]
+      ? normalizeMusicMatchKey(ID3_GENRE_INDEX[id3Index])
+      : normalized;
+  }).filter(Boolean);
   const found: string[] = [];
   for (const name of availableNames) {
     if (normalizeMusicMatchKey(name) === 'sin genero') continue;
@@ -60,7 +81,7 @@ export function extractMusicVideoIdentity(metadata: Record<string, string>): {
 } {
   return {
     title: firstTag(metadata, ['title', 'tit1', '©nam']),
-    artist: firstTag(metadata, ['artist', 'performer', 'author', 'tpe1', '©art']),
+    artist: firstTag(metadata, ['artist', 'album_artist', 'albumartist', 'performer', 'author', 'tpe1', 'tpe2', '©art']),
     album: firstTag(metadata, ['album', 'talb', '©alb']),
     year: firstTag(metadata, ['date', 'year', 'tdrc', 'tyer']),
   };
