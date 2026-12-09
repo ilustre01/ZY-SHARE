@@ -59,7 +59,7 @@ test('exact unique title and artist matches link one song to one music video', (
 
     const link = db.prepare('SELECT song_media_id, video_media_id FROM MusicVideoLinks').get() as
       | { song_media_id: number; video_media_id: number } | undefined;
-    assert.deepEqual(link, { song_media_id: 1, video_media_id: 2 });
+    assert.deepEqual(link ? { ...link } : undefined, { song_media_id: 1, video_media_id: 2 });
 
     const videoType = db.prepare('SELECT music_video_type FROM MediaFiles WHERE id = 2').get() as { music_video_type: string };
     assert.equal(videoType.music_video_type, 'Videoclips oficiales');
