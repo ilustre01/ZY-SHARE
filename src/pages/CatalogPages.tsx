@@ -28,6 +28,8 @@ interface CatalogPageProps {
   isAdmin: boolean;
   searchQuery: string;
   onPlayMedia: (mediaId: number, queue?: PlaybackQueueItem[]) => void;
+  isPlayerOpen: boolean;
+  onAddToQueue: (item: PlaybackQueueItem) => void;
   onNavigate: (sec: AppSection) => void;
 }
 
@@ -110,6 +112,8 @@ export function CatalogPage({
   isAdmin,
   searchQuery,
   onPlayMedia,
+  isPlayerOpen,
+  onAddToQueue,
   onNavigate,
 }: CatalogPageProps) {
   const [movies, setMovies] = useState<MovieRecord[]>([]);
@@ -1380,6 +1384,15 @@ export function CatalogPage({
                           <button type="button" onClick={() => onPlayMedia(Number(track.linked_media_file_id))}
                             className="rounded-lg border border-violet-400/30 px-2 py-1.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">Ver videoclip</button>
                         )}
+                        {isPlayerOpen && (
+                          <button type="button" onClick={() => onAddToQueue({
+                            id: track.id,
+                            title: trackTitle,
+                            thumbnail_path: track.thumbnail_path,
+                            media_type: 'music',
+                          })} title="Añadir a continuación"
+                            className="rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-slate-500 hover:border-blue-500 hover:text-blue-500 dark:border-slate-700">A continuación</button>
+                        )}
                         <button type="button" onClick={() => void toggleFavorite('media', track.id)}
                           aria-label={track.is_favorite ? 'Quitar canción de favoritos' : 'Añadir canción a favoritos'}
                           className={'p-2 rounded-lg ' + (track.is_favorite ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500')}>
@@ -1531,6 +1544,15 @@ export function CatalogPage({
                 {vid.linked_media_file_id && (
                   <button type="button" onClick={() => onPlayMedia(Number(vid.linked_media_file_id))}
                     className="rounded-lg border border-violet-400/30 px-2 py-1.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">Escuchar canción</button>
+                )}
+                {isPlayerOpen && (
+                  <button type="button" onClick={() => onAddToQueue({
+                    id: vid.id,
+                    title: vid.file_name.replace(/\.[^.]+$/, ''),
+                    thumbnail_path: vid.thumbnail_path,
+                    media_type: 'video',
+                  })} title="Añadir a continuación"
+                    className="rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-slate-500 hover:border-blue-500 hover:text-blue-500 dark:border-slate-700">A continuación</button>
                 )}
                 <button type="button" onClick={() => void toggleFavorite('media', vid.id)}
                   aria-label={vid.is_favorite ? 'Quitar vídeo de favoritos' : 'Añadir vídeo a favoritos'}

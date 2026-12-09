@@ -80,6 +80,38 @@ export default function App() {
     setPlayingMediaId(mediaId);
   }
 
+  function addMediaToPlaybackQueue(item: PlaybackQueueItem) {
+    if (playingMediaId === null || item.id === playingMediaId) return;
+    setPlaybackQueue((current) => {
+      const withCurrent = current.some((entry) => entry.id === playingMediaId)
+        ? current
+        : [{ id: playingMediaId, title: 'En reproducción', media_type: 'video' as const }, ...current];
+      if (withCurrent.some((entry) => entry.id === item.id)) return withCurrent;
+      return [...withCurrent, item];
+    });
+  }
+
+  function updatePlaybackQueue(nextQueue: PlaybackQueueItem[]) {
+    setPlaybackQueue(nextQueue);
+  }
+
+  function switchPlayerMedia(nextId: number) {
+    setPlayingMediaId(nextId);
+    setPlaybackQueue((current) => {
+      if (current.some((item) => item.id === nextId)) return current;
+      const currentIndex = current.findIndex((item) => item.id === playingMediaId);
+      const next = [...current];
+      const replacement: PlaybackQueueItem = {
+        id: nextId,
+        title: 'En reproducción',
+        media_type: 'video',
+      };
+      if (currentIndex >= 0) next[currentIndex] = replacement;
+      else next.push(replacement);
+      return next;
+    });
+  }
+
   function closeMediaPlayer() {
     if (playerHistoryEntryRef.current) {
       window.history.back();
@@ -215,8 +247,9 @@ export default function App() {
             mediaId={playingMediaId}
             isAdmin={Boolean(user.permissions.admin || user.roleName === 'Administrador')}
             onClose={closeMediaPlayer}
-            onSwitchMedia={(nextId) => setPlayingMediaId(nextId)}
+            onSwitchMedia={switchPlayerMedia}
             queue={playbackQueue}
+            onQueueChange={updatePlaybackQueue}
             autoPlayNext={user.preferences.autoPlayNext !== false}
             onAutoPlayNextChange={updateAutoPlayNext}
           />
@@ -443,6 +476,8 @@ export default function App() {
             <HomePage
               isAdmin={isAdmin}
               onPlayMedia={(id, queue) => openMediaPlayer(id, queue)}
+              isPlayerOpen={playingMediaId !== null}
+              onAddToQueue={addMediaToPlaybackQueue}
               onNavigate={navigateTo}
             />
           )}
@@ -503,6 +538,7 @@ export default function App() {
           onClose={closeMediaPlayer}
           onSwitchMedia={(nextId) => setPlayingMediaId(nextId)}
           queue={playbackQueue}
+          onQueueChange={updatePlaybackQueue}
           autoPlayNext={user.preferences.autoPlayNext !== false}
           onAutoPlayNextChange={updateAutoPlayNext}
         />

@@ -1192,7 +1192,6 @@ export function registerApiRoutes(
            EXISTS (SELECT 1 FROM Libraries l WHERE l.id = m.library_id AND (
              LOWER(l.category) LIKE '%music video%' OR LOWER(l.category) LIKE '%videoclip%'
              OR LOWER(l.category) LIKE '%videos musicales%' OR LOWER(l.category) LIKE '%vídeos musicales%'
-             OR LOWER(l.category) LIKE '%música%' OR LOWER(l.category) LIKE '%musica%'
            ))
            OR m.music_video_type <> ''
            OR EXISTS (SELECT 1 FROM MediaGenreAssignments a2 JOIN MusicVideoGenres g2 ON g2.id = a2.genre_id
@@ -1602,8 +1601,6 @@ export function registerApiRoutes(
         OR LOWER(l.category) LIKE '%videoclip%'
         OR LOWER(l.category) LIKE '%videos musicales%'
         OR LOWER(l.category) LIKE '%vídeos musicales%'
-        OR LOWER(l.category) LIKE '%música%'
-        OR LOWER(l.category) LIKE '%musica%'
         OR m.music_video_type <> ''
         OR EXISTS (
           SELECT 1 FROM MediaGenreAssignments ga

@@ -15,6 +15,7 @@ import {
   X,
   Heart,
   Bookmark,
+  ListMusic,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -33,6 +34,7 @@ interface MediaPlayerModalProps {
   onSwitchMedia: (nextMediaId: number) => void;
   isAdmin: boolean;
   queue?: PlaybackQueueItem[];
+  onQueueChange: (queue: PlaybackQueueItem[]) => void;
   autoPlayNext: boolean;
   onAutoPlayNextChange: (enabled: boolean) => void;
 }
@@ -62,6 +64,7 @@ export function MediaPlayerModal({
   onClose,
   onSwitchMedia,
   queue = [],
+  onQueueChange,
   autoPlayNext,
   onAutoPlayNextChange,
 }: MediaPlayerModalProps) {
@@ -86,6 +89,7 @@ export function MediaPlayerModal({
   const [audioTracks, setAudioTracks] = useState<Array<{ id: string; label: string }>>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showQueuePanel, setShowQueuePanel] = useState(false);
   const [nextPrompt, setNextPrompt] = useState<PlaybackQueueItem | null>(null);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
@@ -187,6 +191,22 @@ export function MediaPlayerModal({
 
   function getPreviousQueueItem(): PlaybackQueueItem | null {
     return resolvePreviousQueueItem(queue, mediaId, detail?.episode ? detail.prevEpisode : null);
+  }
+
+  function moveQueueItem(mediaItemId: number, direction: -1 | 1) {
+    const currentIndex = queue.findIndex((item) => item.id === mediaItemId);
+    const activeIndex = queue.findIndex((item) => item.id === mediaId);
+    const nextIndex = currentIndex + direction;
+    if (currentIndex < 0 || currentIndex === activeIndex || nextIndex < 0 || nextIndex >= queue.length) return;
+    if (nextIndex === activeIndex) return;
+    const next = [...queue];
+    [next[currentIndex], next[nextIndex]] = [next[nextIndex], next[currentIndex]];
+    onQueueChange(next);
+  }
+
+  function removeQueueItem(mediaItemId: number) {
+    if (mediaItemId === mediaId) return;
+    onQueueChange(queue.filter((item) => item.id !== mediaItemId));
   }
 
   function switchToMedia(nextId: number) {
@@ -466,6 +486,16 @@ export function MediaPlayerModal({
         <div className="flex items-center gap-2 shrink-0">
           {detail && (
             <>
+              <button
+                type="button"
+                onClick={() => setShowQueuePanel((visible) => !visible)}
+                aria-label="Gestionar cola de reproducción"
+                aria-pressed={showQueuePanel}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              >
+                <ListMusic className="h-4 w-4" />
+                Cola <span className="rounded-full bg-white/10 px-1.5 py-0.5 tabular-nums">{queue.length}</span>
+              </button>
               {detail.linkedMediaFileId && (
                 <button
                   type="button"
@@ -967,6 +997,57 @@ export function MediaPlayerModal({
           </div>
         </div>
       )}
+      {showQueuePanel && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm">
+          <section role="dialog" aria-modal="true" aria-label="Cola de reproducción"
+            className="flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0B1120] shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 p-4">
+              <div>
+                <h3 className="font-display text-base font-semibold text-white">Cola de reproducción</h3>
+                <p className="mt-1 text-xs text-slate-400">{queue.length} elementos · Los cambios se aplican inmediatamente</p>
+              </div>
+              <button type="button" onClick={() => setShowQueuePanel(false)}
+                className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/10">Cerrar</button>
+            </div>
+            {queue.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-400">La cola está vacía. Añade canciones o videoclips desde la biblioteca mientras reproduces.</div>
+            ) : (
+              <ol className="min-h-0 space-y-1 overflow-y-auto p-3">
+                {queue.map((item, index) => {
+                  const active = item.id === mediaId;
+                  return (
+                    <li key={item.id} className={'flex items-center gap-3 rounded-xl border p-3 ' + (
+                      active ? 'border-blue-500/50 bg-blue-500/10' : 'border-white/5 bg-white/[0.02]'
+                    )}>
+                      <span className="w-6 shrink-0 text-center text-xs tabular-nums text-slate-500">{index + 1}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-slate-100">{item.title}</p>
+                        <p className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-500">
+                          {active ? 'Reproduciendo ahora' : item.media_type === 'music' ? 'Canción' : item.media_type === 'video' ? 'Vídeo musical' : 'En cola'}
+                        </p>
+                      </div>
+                      {!active && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button type="button" disabled={index <= 0 || queue[index - 1]?.id === mediaId}
+                            onClick={() => moveQueueItem(item.id, -1)} aria-label={'Mover ' + item.title + ' antes'}
+                            className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 disabled:opacity-25">↑</button>
+                          <button type="button" disabled={index >= queue.length - 1}
+                            onClick={() => moveQueueItem(item.id, 1)} aria-label={'Mover ' + item.title + ' después'
+                            }
+                            className="rounded border border-white/10 px-2 py-1 text-xs text-slate-300 disabled:opacity-25">↓</button>
+                          <button type="button" onClick={() => removeQueueItem(item.id)} aria-label={'Quitar ' + item.title}
+                            className="rounded border border-white/10 px-2 py-1 text-xs text-red-300 hover:bg-red-500/10">×</button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </section>
+        </div>
+      )}
+
     </div>
   );
 }
