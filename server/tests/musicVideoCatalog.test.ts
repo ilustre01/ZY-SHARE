@@ -13,7 +13,7 @@ import {
 function createCatalogDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE Users (id INTEGER PRIMARY KEY)');
-  db.exec("CREATE TABLE MediaFiles (id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, music_video_type TEXT NOT NULL DEFAULT '')");
+  db.exec('CREATE TABLE MediaFiles (id INTEGER PRIMARY KEY, media_type TEXT NOT NULL)');
   const migration = readFileSync(new URL('../migrations/009_music_video_catalog.sql', import.meta.url), 'utf8');
   db.exec(migration);
   return db;
