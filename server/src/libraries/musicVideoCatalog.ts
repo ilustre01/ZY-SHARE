@@ -48,7 +48,7 @@ export function classifyGenreNames(rawGenreText: string, availableNames: string[
   if (!rawGenreText.trim()) return [];
   const tokens = rawGenreText.split(/[;,|/]+/).map((token) => {
     const normalized = normalizeMusicMatchKey(token);
-    const id3Index = normalized.match(/^\\(?([0-9]{1,3})\\)?$/)?.[1];
+    const id3Index = normalized.match(/^\(?([0-9]{1,3})\)?$/)?.[1];
     return id3Index && ID3_GENRE_INDEX[id3Index]
       ? normalizeMusicMatchKey(ID3_GENRE_INDEX[id3Index])
       : normalized;
