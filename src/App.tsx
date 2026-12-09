@@ -476,8 +476,6 @@ export default function App() {
             <HomePage
               isAdmin={isAdmin}
               onPlayMedia={(id, queue) => openMediaPlayer(id, queue)}
-              isPlayerOpen={playingMediaId !== null}
-              onAddToQueue={addMediaToPlaybackQueue}
               onNavigate={navigateTo}
             />
           )}
@@ -491,6 +489,8 @@ export default function App() {
               isAdmin={isAdmin}
               searchQuery={globalSearch}
               onPlayMedia={(id, queue) => openMediaPlayer(id, queue)}
+              isPlayerOpen={playingMediaId !== null}
+              onAddToQueue={addMediaToPlaybackQueue}
               onNavigate={navigateTo}
             />
           )}
