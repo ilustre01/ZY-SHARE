@@ -26,7 +26,8 @@ test('genre tags classify only known genres and understand common aliases', () =
     ]),
     ['Reguetón', 'R&B', 'Hip-Hop'],
   );
-  assert.deepEqual(classifyGenreNames('unknown-new-style', ['Pop', 'Rock']), []);\n  assert.deepEqual(classifyGenreNames('(17);(14);(32)', ['Rock', 'R&B', 'Música clásica']), ['Rock', 'R&B', 'Música clásica']);
+  assert.deepEqual(classifyGenreNames('unknown-new-style', ['Pop', 'Rock']), []);
+  assert.deepEqual(classifyGenreNames('(17);(14);(32)', ['Rock', 'R&B', 'Música clásica']), ['Rock', 'R&B', 'Música clásica']);
 });
 
 test('audio/video tags are read as title, artist, album and year', () => {
@@ -48,6 +49,7 @@ test('audio/video tags are read as title, artist, album and year', () => {
     album: '',
     year: '',
   });
+  assert.equal(extractMusicVideoIdentity({ title: 'Tema', album_artist: 'Artista del álbum' }).artist, 'Artista del álbum');
 });
 
 test('exact unique title and artist matches link one song to one music video', () => {
