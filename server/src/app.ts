@@ -6,6 +6,7 @@ import middie from '@fastify/middie';
 import websocket from '@fastify/websocket';
 import { closeDatabase, initDatabase } from './database/db.ts';
 import { registerApiRoutes, type WebSocketBroadcastHub } from './api/routes.ts';
+import { scanLibrary } from './libraries/libraryScanner.ts';
 import { getAuthenticatedUserByToken } from './auth/authService.ts';
 import { getRealDashboardStats } from './system/systemInfo.ts';
 
@@ -21,6 +22,8 @@ export interface CreateServerOptions {
   host?: string;
   dbPath?: string;
   disableVite?: boolean;
+  /** Rescan all configured libraries after the production HTTP server is ready. */
+  autoScanOnStart?: boolean;
 }
 
 export async function createZyShareServer(options: CreateServerOptions = {}): Promise<{
@@ -31,6 +34,7 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   const port = options.port ?? Number(process.env.PORT || 3000);
   const host = options.host ?? (process.env.HOST || '0.0.0.0');
   const db = initDatabase(options.dbPath);
+  let startupScanPromise: Promise<void> | null = null;
 
   const app = Fastify({
     logger: false,
@@ -47,6 +51,7 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   // on Windows, where an open SQLite file cannot be removed during test cleanup
   // or application upgrades.
   app.addHook('onClose', async () => {
+    if (startupScanPromise) await startupScanPromise.catch(() => {});
     closeDatabase(db);
   });
 
@@ -83,6 +88,44 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   });
 
   registerApiRoutes(app, db, () => port, wsHub);
+
+  if (options.autoScanOnStart) {
+    app.addHook('onReady', async () => {
+      const configuredLibraries = db.prepare(
+        `SELECT l.id, l.name FROM Libraries l
+         WHERE EXISTS (
+           SELECT 1 FROM MediaSources s WHERE s.library_id = l.id AND s.is_active = 1
+         ) OR trim(COALESCE(l.folder_path, '')) <> ''
+         ORDER BY l.id`
+      ).all() as Array<{ id: number; name: string }>;
+
+      // Scan sequentially to avoid saturating slow HDDs or removable drives.
+      // The HTTP listener remains available while import progress is broadcast.
+      startupScanPromise = (async () => {
+        for (const library of configuredLibraries) {
+          try {
+            const result = await scanLibrary(db, library.id, (progress) => {
+              wsHub.broadcast('scan_progress', progress);
+            });
+            if (result.status !== 'completed') {
+              console.warn('[ZY SHARE] Escaneo de inicio con incidencias:', {
+                library: library.name,
+                status: result.status,
+                error: result.error || '',
+                errorFiles: result.errorFiles || 0,
+              });
+            }
+          } catch (error) {
+            console.error('[ZY SHARE] No se pudo completar el escaneo de inicio:', {
+              library: library.name,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      })();
+      void startupScanPromise;
+    });
+  }
 
   // Serve Vite in development, or dist/ static bundle in production
   if (!options.disableVite) {
