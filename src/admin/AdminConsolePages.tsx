@@ -45,6 +45,19 @@ interface AdminConsoleProps {
   onUserUpdated: (user: ZyUser) => void;
 }
 
+const LIBRARY_CATEGORY_OPTIONS = [
+  'Películas',
+  'Series',
+  'Anime',
+  'Documentales',
+  'Música',
+  'Vídeos musicales',
+  'Vídeos personales',
+  'Fotografías',
+  'Otras bibliotecas',
+] as const;
+
+
 export function AdminConsolePage({
   section,
   user,
@@ -425,6 +438,25 @@ export function AdminConsolePage({
     }
   }
 
+  async function handleChangeLibraryCategory(library: LibraryRecord, category: string) {
+    if (!category.trim() || category === library.category) return;
+    const confirmed = window.confirm(
+      '¿Cambiar la categoría de "' + library.name + '" de "' + library.category + '" a "' + category + '"? ' +
+      'Los archivos y sus registros no se moverán ni se eliminarán. Si seleccionas Vídeos musicales, todos los vídeos de esta biblioteca podrán aparecer en esa sección.'
+    );
+    if (!confirmed) return;
+    try {
+      await apiFetch(`/api/libraries/${library.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ category }),
+      });
+      setFeedback('Categoría de "' + library.name + '" actualizada a "' + category + '". Se conservaron los archivos, favoritos e historial.');
+      await loadSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar la categoría de la biblioteca');
+    }
+  }
+
   async function handleToggleLibraryPrivacy(library: LibraryRecord, isPrivate: boolean) {
     try {
       await apiFetch(`/api/libraries/${library.id}`, {
@@ -732,16 +764,7 @@ export function AdminConsolePage({
                     onChange={(e) => setLibCategory(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
                   >
-                    {[
-                      'Películas',
-                      'Series',
-                      'Anime',
-                      'Documentales',
-                      'Música',
-                      'Vídeos personales',
-                      'Fotografías',
-                      'Otras bibliotecas',
-                    ].map((cat) => (
+                    {LIBRARY_CATEGORY_OPTIONS.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
@@ -880,6 +903,22 @@ export function AdminConsolePage({
                   </div>
                   {isAdmin && (
                     <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                        Categoría
+                        <select
+                          aria-label={'Categoría de ' + lib.name}
+                          value={lib.category}
+                          onChange={(e) => void handleChangeLibraryCategory(lib, e.target.value)}
+                          className="max-w-44 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-xs"
+                        >
+                          {!LIBRARY_CATEGORY_OPTIONS.includes(lib.category as typeof LIBRARY_CATEGORY_OPTIONS[number]) && (
+                            <option value={lib.category}>{lib.category}</option>
+                          )}
+                          {LIBRARY_CATEGORY_OPTIONS.map((category) => (
+                            <option key={category} value={category}>{category}</option>
+                          ))}
+                        </select>
+                      </label>
                       <button
                         type="button"
                         onClick={() => {
