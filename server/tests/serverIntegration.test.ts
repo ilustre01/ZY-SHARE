@@ -33,6 +33,8 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     'yuv420p',
     '-c:a',
     'aac',
+    '-metadata',
+    'music_video_type=Visualizers',
     sampleMp4,
   ]);
   fs.writeFileSync(sampleSrt, '1\n00:00:00,100 --> 00:00:01,500\nSubtitulo de prueba\n', 'utf8');
@@ -375,6 +377,45 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
         genre.scope === 'video' && genre.name === 'Sin género');
       assert.equal(adminNoVideoGenre.media_count, 1, 'admin counters must include unclassified music videos');
 
+      // The admin relation editor may find every video, but its pending-video
+      // classification queue must exclude unrelated personal videos.
+      const allAdminVideoCandidates = await fetch(
+        `${baseUrl}/api/admin/music-video-candidates?kind=video`, { headers }
+      ).then((r) => r.json());
+      const eligibleAdminVideoCandidates = await fetch(
+        `${baseUrl}/api/admin/music-video-candidates?kind=video&eligibleOnly=1`, { headers }
+      ).then((r) => r.json());
+      assert.ok(allAdminVideoCandidates.items.some((item: { id: number }) => item.id === personalVideo.id),
+        'manual relation search may include all videos');
+      assert.ok(!eligibleAdminVideoCandidates.items.some((item: { id: number }) => item.id === personalVideo.id),
+        'pending music-video classification must exclude personal videos');
+      assert.ok(eligibleAdminVideoCandidates.items.some((item: { id: number }) => item.id === musicVideoId),
+        'music-video library content remains available for classification');
+
+      const videoGenreRows = await fetch(`${baseUrl}/api/catalog/genres?scope=video`, { headers }).then((r) => r.json());
+      const reggaetonGenre = videoGenreRows.genres.find((genre: { name: string }) => genre.name === 'Reguetón');
+      assert.ok(reggaetonGenre, 'predefined music-video genres must exist');
+      const genreOnlyUpdate = await fetch(`${baseUrl}/api/admin/music-genres/bulk-assign`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ scope: 'video', mediaIds: [musicVideoId], genreIds: [reggaetonGenre.id] }),
+      });
+      assert.equal(genreOnlyUpdate.status, 200);
+      const afterGenreOnlyUpdate = await fetch(
+        `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
+      ).then((r) => r.json());
+      assert.equal(afterGenreOnlyUpdate.items[0].music_video_type, 'Visualizers',
+        'genre-only edits must preserve the existing music-video type');
+
+      const clearVideoType = await fetch(`${baseUrl}/api/admin/music-genres/bulk-assign`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ scope: 'video', mediaIds: [musicVideoId], genreIds: [reggaetonGenre.id], videoType: '' }),
+      });
+      assert.equal(clearVideoType.status, 200);
+      const afterExplicitTypeClear = await fetch(
+        `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
+      ).then((r) => r.json());
+      assert.equal(afterExplicitTypeClear.items[0].music_video_type, '',
+        'the administrator can still deliberately clear the video type');
 
      for (const id of [musicId, musicVideoId, personalVideo.id]) {
        const progress = await fetch(`${baseUrl}/api/playback/progress`, {
