@@ -737,23 +737,6 @@ export function registerApiRoutes(
   // ==================== CATALOG & METADATA ====================
   app.get('/api/catalog/home', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
-    const allLibs = db.prepare('SELECT id FROM Libraries').all() as Array<{ id: number }>;
-    const allowedIds = allLibs.map((l) => l.id).filter((id) => canAccessLibrary(user, id));
-    if (allowedIds.length === 0) {
-      return {
-        continueWatching: [],
-        recentlyPlayedMusicVideos: [],
-        recentlyAdded: [],
-        recentCatalogItems: [],
-        mostPlayed: [],
-        favorites: [],
-        myList: [],
-        recommendations: [],
-        sectionErrors: [],
-      };
-    }
-
-    const placeholders = allowedIds.map(() => '?').join(',');
     const homeSectionErrors: string[] = [];
     const runHomeSection = <T>(section: string, query: () => T, fallback: T): T => {
       try {
@@ -769,6 +752,31 @@ export function registerApiRoutes(
         return fallback;
       }
     };
+    const allLibs = runHomeSection(
+      'accessibleLibraries',
+      () => db.prepare('SELECT id FROM Libraries').all() as Array<{ id: number }>,
+      [],
+    );
+    const allowedIds = runHomeSection(
+      'libraryPermissions',
+      () => allLibs.map((library) => library.id).filter((id) => canAccessLibrary(user, id)),
+      [],
+    );
+    if (allowedIds.length === 0) {
+      return {
+        continueWatching: [],
+        recentlyPlayedMusicVideos: [],
+        recentlyAdded: [],
+        recentCatalogItems: [],
+        mostPlayed: [],
+        favorites: [],
+        myList: [],
+        recommendations: [],
+        sectionErrors: homeSectionErrors,
+      };
+    }
+
+    const placeholders = allowedIds.map(() => '?').join(',');
 
     const continueWatching = runHomeSection('continueWatching', () => db
       .prepare(
