@@ -461,7 +461,12 @@ export function registerApiRoutes(
       }
       if (!fs.statSync(folderPath).isDirectory()) return reply.code(400).send({ error: 'La ruta indicada no es un directorio' });
 
-      const duplicate = db.prepare('SELECT id, library_id, is_active FROM MediaSources WHERE folder_path = ?').get(folderPath) as
+      const pathPredicate = process.platform === 'win32'
+        ? 'folder_path = ? COLLATE NOCASE'
+        : 'folder_path = ?';
+      const duplicate = db.prepare(
+        'SELECT id, library_id, is_active FROM MediaSources WHERE ' + pathPredicate
+      ).get(folderPath) as
         | { id: number; library_id: number; is_active: number } | undefined;
       let sourceId: number;
       if (duplicate) {
