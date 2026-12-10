@@ -305,5 +305,4 @@ export type AppSection =
   | 'security'
   | 'backups'
   | 'diagnostics'
-  | 'settings'
-  | 'genres';
+  | 'settings';
