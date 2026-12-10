@@ -5,6 +5,9 @@ import {
   LIBRARY_CATEGORIES,
   LEGACY_LIBRARY_CATEGORIES,
 } from '../../shared/libraryCategories.ts';
+import { MOVIE_GENRES } from '../../shared/movieGenres.ts';
+import { MUSIC_GENRES, VIDEO_GENRES } from '../../shared/musicVideoGenres.ts';
+import { SERIES_GENRES } from '../../shared/seriesGenres.ts';
 
 test('new and manually reclassified libraries expose exactly four canonical categories', () => {
   assert.deepEqual(LIBRARY_CATEGORIES, [
@@ -34,4 +37,13 @@ test('category validation trims whitespace but does not silently translate anoth
   assert.equal(isLibraryCategory('  Música  '), true);
   assert.equal(isLibraryCategory('Peliculas'), false);
   assert.equal(isLibraryCategory('Documental'), false);
+});
+
+test('retiring library categories does not remove movie, series, or music genres', () => {
+  assert.ok(MOVIE_GENRES.includes('Documental'));
+  assert.ok(SERIES_GENRES.includes('Documental'));
+  assert.ok(MOVIE_GENRES.includes('Acción'));
+  assert.ok(SERIES_GENRES.includes('Animación'));
+  assert.ok(MUSIC_GENRES.includes('Trap'));
+  assert.ok(VIDEO_GENRES.includes('Trap'));
 });
