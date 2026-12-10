@@ -1553,7 +1553,7 @@ export function CatalogPage({
                 {isPlayerOpen && (
                   <button type="button" onClick={() => onAddToQueue({
                     id: vid.id,
-                    title: vid.file_name.replace(/\.[^.]+$/, ''),
+                    title: videoTitle,
                     thumbnail_path: vid.thumbnail_path,
                     media_type: 'video',
                   })} title="Añadir a continuación"
