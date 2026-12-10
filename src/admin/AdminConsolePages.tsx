@@ -192,6 +192,7 @@ export function AdminConsolePage({
             filesDiscovered?: number;
             processedFiles?: number;
             pendingFiles?: number;
+            metadataPendingFiles?: number;
             errorFiles?: number;
             skippedFiles?: number;
             progressPercent?: number | null;
@@ -209,6 +210,7 @@ export function AdminConsolePage({
             ' · Archivos detectados: ' + (scan.filesDiscovered || 0) +
             ' · Procesados: ' + (scan.processedFiles || 0) +
             ' · Pendientes: ' + (scan.pendingFiles || 0) +
+            ' · Metadatos/miniaturas: ' + (scan.metadataPendingFiles || 0) +
             ' · Omitidos: ' + (scan.skippedFiles || 0) +
             ' · Errores: ' + (scan.errorFiles || 0) + percent +
             (scan.error ? ' · ' + scan.error : '')
