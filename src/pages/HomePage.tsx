@@ -50,6 +50,7 @@ interface HomeCatalogResponse {
     series_title?: string;
   }>;
   recommendations: MediaItem[];
+  sectionErrors?: string[];
 }
 
 interface HomePageProps {
@@ -65,10 +66,33 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   const [error, setError] = useState('');
   const [favoriteMediaIds, setFavoriteMediaIds] = useState<Set<number>>(new Set());
 
+  async function loadHomeCatalog(initial = false) {
+    if (initial) setLoading(true);
+    try {
+      const response = await apiFetch<Partial<HomeCatalogResponse>>('/api/catalog/home');
+      setData({
+        recentCatalogItems: Array.isArray(response.recentCatalogItems) ? response.recentCatalogItems : [],
+        recentlyPlayedMusicVideos: Array.isArray(response.recentlyPlayedMusicVideos) ? response.recentlyPlayedMusicVideos : [],
+        continueWatching: Array.isArray(response.continueWatching) ? response.continueWatching : [],
+        recentlyAdded: Array.isArray(response.recentlyAdded) ? response.recentlyAdded : [],
+        mostPlayed: Array.isArray(response.mostPlayed) ? response.mostPlayed : [],
+        favorites: Array.isArray(response.favorites) ? response.favorites : [],
+        myList: Array.isArray(response.myList) ? response.myList : [],
+        recommendations: Array.isArray(response.recommendations) ? response.recommendations : [],
+        sectionErrors: Array.isArray(response.sectionErrors) ? response.sectionErrors : [],
+      });
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al cargar Inicio');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function loadFavoriteIds() {
     try {
       const favorites = await apiFetch<{ videos: Array<{ id: number }>; music: Array<{ id: number }> }>('/api/user/favorites');
-      setFavoriteMediaIds(new Set([...favorites.videos, ...favorites.music].map((item) => item.id)));
+      setFavoriteMediaIds(new Set([...(favorites.videos || []), ...(favorites.music || [])].map((item) => item.id)));
     } catch {
       setFavoriteMediaIds(new Set());
     }
@@ -93,23 +117,16 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
   }
 
   useEffect(() => {
-    const loadHomeCatalog = (initial = false) => {
-      if (initial) setLoading(true);
-      apiFetch<HomeCatalogResponse>('/api/catalog/home')
-        .then((res) => setData(res))
-        .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inicio'))
-        .finally(() => setLoading(false));
-    };
-    loadHomeCatalog(true);
+    void loadHomeCatalog(true);
     void loadFavoriteIds();
     apiFetch<{ announcements: Array<{ id: number; title: string; message: string; created_at: string }> }>('/api/announcements')
-      .then((res) => setAnnouncements(res.announcements))
+      .then((res) => setAnnouncements(Array.isArray(res.announcements) ? res.announcements : []))
       .catch(() => setAnnouncements([]));
     const refreshFavorites = () => {
-      loadHomeCatalog(false);
+      void loadHomeCatalog(false);
       void loadFavoriteIds();
     };
-    const refreshPlaybackHistory = () => loadHomeCatalog(false);
+    const refreshPlaybackHistory = () => { void loadHomeCatalog(false); };
     window.addEventListener('zy:favorites-changed', refreshFavorites);
     window.addEventListener('zy:playback-history-changed', refreshPlaybackHistory);
     return () => {
@@ -131,10 +148,14 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
     );
   }
 
-  if (error) {
+  if (error && !data) {
     return (
-      <div role="alert" className="p-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-700 dark:text-red-300">
-        {error}
+      <div role="alert" className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+        <p>{error}</p>
+        <button type="button" onClick={() => void loadHomeCatalog(true)}
+          className="rounded-lg border border-current px-3 py-2 text-xs font-semibold hover:bg-black/5">
+          Reintentar cargar Inicio
+        </button>
       </div>
     );
   }
@@ -154,6 +175,17 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
 
   return (
     <div className="space-y-10">
+      {error && data && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          No se pudieron actualizar algunos datos de Inicio. Se conserva el contenido cargado anteriormente.
+          <button type="button" onClick={() => void loadHomeCatalog(false)} className="ml-2 underline">Reintentar</button>
+        </div>
+      )}
+      {data && (data.sectionErrors?.length || 0) > 0 && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          Algunas secciones no están disponibles: {data.sectionErrors!.join(', ')}. El resto de Inicio se ha cargado; los detalles están registrados en el servidor.
+        </div>
+      )}
       {announcements.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center gap-2">
