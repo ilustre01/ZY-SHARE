@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createZyShareServer } from '../src/app.ts';
 import { waitForProbeQueue } from '../src/libraries/libraryScanner.ts';
+import { initDatabase } from '../src/database/db.ts';
 
 test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range, M3U, and session revocation', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'zy-share-test-'));
@@ -487,6 +488,30 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       homeAfterNewShow.recentCatalogItems.filter((item: { item_type: string }) => item.item_type === 'series').length,
       2
     );
+
+    // One damaged/legacy table must not turn the entire Home endpoint into a
+    // 500. The healthy catalog sections must continue to be returned and the
+    // server log must identify the sections that could not be queried.
+    const faultInjectionDb = initDatabase(dbPath);
+    try {
+      faultInjectionDb.exec('DROP TABLE PlaybackHistory');
+    } finally {
+      faultInjectionDb.close();
+    }
+    const degradedHomeResponse = await fetch(`${baseUrl}/api/catalog/home`, { headers });
+    assert.equal(degradedHomeResponse.status, 200);
+    const degradedHome = await degradedHomeResponse.json() as {
+      sectionErrors: string[];
+      recentCatalogItems: Array<{ title: string }>;
+      favorites: unknown[];
+    };
+    assert.ok(degradedHome.sectionErrors.includes('continueWatching'));
+    assert.ok(degradedHome.sectionErrors.includes('recentlyPlayedMusicVideos'));
+    assert.ok(degradedHome.sectionErrors.includes('recommendations'));
+    assert.ok(degradedHome.recentCatalogItems.some((item) => item.title === 'Otra Serie'),
+      'recent movie/series cards must still load when playback history is unavailable');
+    assert.ok(Array.isArray(degradedHome.favorites),
+      'healthy Home sections must remain present after a separate query fails');
 
     // 13. Test session revocation
     await fetch(`${baseUrl}/api/auth/logout`, {
