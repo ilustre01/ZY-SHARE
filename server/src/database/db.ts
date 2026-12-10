@@ -128,7 +128,7 @@ function runMigrations(db: DatabaseSync): void {
 
   const migrationsDir = path.resolve(path.join(process.cwd(), 'server', 'migrations'));
   if (!fs.existsSync(migrationsDir)) {
-    return;
+    throw new Error('No se encuentra el directorio de migraciones de ZY SHARE: ' + migrationsDir);
   }
 
   const files = fs
@@ -152,6 +152,53 @@ function runMigrations(db: DatabaseSync): void {
       db.exec('ROLLBACK;');
       throw err;
     }
+  }
+
+  // The migration ledger can outlive schema damage from interrupted/manual
+  // repairs. Reapply the idempotent critical DDL on every boot and reconcile
+  // the one column added by the music-video catalogue migration.
+  repairCriticalCatalogSchema(db, migrationsDir);
+}
+
+function repairCriticalCatalogSchema(db: DatabaseSync, migrationsDir: string): void {
+  const mediaTable = db.prepare(
+    "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'MediaFiles'"
+  ).get() as { present: number } | undefined;
+  if (!mediaTable) {
+    throw new Error('La tabla MediaFiles no existe después de ejecutar las migraciones de ZY SHARE.');
+  }
+
+  const mediaColumns = db.prepare('PRAGMA table_info("MediaFiles")').all() as Array<{ name: string }>;
+  if (!mediaColumns.some((column) => column.name === 'music_video_type')) {
+    db.exec("ALTER TABLE MediaFiles ADD COLUMN music_video_type TEXT NOT NULL DEFAULT ''");
+  }
+
+  const repairPath = path.join(migrationsDir, '012_critical_catalog_schema_repair.sql');
+  if (!fs.existsSync(repairPath)) {
+    throw new Error('Falta la reparación de esquema del catálogo: ' + repairPath);
+  }
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    // All statements in 012 use IF NOT EXISTS / INSERT OR IGNORE. Running them
+    // again restores absent support tables without replacing existing rows.
+    db.exec(fs.readFileSync(repairPath, 'utf8'));
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_history_user
+        ON PlaybackHistory(user_id, last_played_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_media_genre_assignments_genre
+        ON MediaGenreAssignments(genre_id, media_file_id);
+      CREATE INDEX IF NOT EXISTS idx_music_video_metadata_match
+        ON MusicVideoMetadataIndex(media_kind, title_key, artist_key);
+      CREATE INDEX IF NOT EXISTS idx_user_music_playlists_owner
+        ON UserMusicPlaylists(user_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_user_music_playlist_items_order
+        ON UserMusicPlaylistItems(playlist_id, position, added_at);
+    `);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
   }
 }
 
