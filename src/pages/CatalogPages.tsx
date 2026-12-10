@@ -166,6 +166,7 @@ export function CatalogPage({
   const [posterStatus, setPosterStatus] = useState('');
   const musicGroupHistoryRef = useRef(false);
   const seriesDetailHistoryRef = useRef(false);
+  const lastHandledScanTimestampRef = useRef(0);
   const movieCarouselRefs = useRef(new Map<number, HTMLDivElement>());
   const seriesCarouselRefs = useRef(new Map<number, HTMLDivElement>());
 
@@ -381,12 +382,31 @@ export function CatalogPage({
           .catch(() => {});
       }
     };
+    const refreshAfterLibraryScan = (event: Event) => {
+      if (section !== 'music' && section !== 'videos') return;
+      const progress = (event as CustomEvent<{ status?: string; timestamp?: number }>).detail;
+      if (!progress || !['completed', 'partial', 'error'].includes(String(progress.status || ''))) return;
+      const timestamp = Number(progress.timestamp) || 0;
+      if (timestamp > 0 && timestamp <= lastHandledScanTimestampRef.current) return;
+      if (timestamp > 0) lastHandledScanTimestampRef.current = timestamp;
+      void loadSectionData();
+      if (section === 'music') void loadFavoriteAlbumKeys();
+    };
+    const refreshWhenPageReturns = () => {
+      if (document.visibilityState !== 'hidden' && (section === 'music' || section === 'videos')) {
+        void loadSectionData();
+      }
+    };
     window.addEventListener('zy:favorites-changed', refreshFavorites);
     window.addEventListener('zy:playback-history-changed', refreshPlaybackHistory);
+    window.addEventListener('zy:library-scan-progress', refreshAfterLibraryScan);
+    window.addEventListener('focus', refreshWhenPageReturns);
     window.addEventListener('popstate', handleBrowserBack);
     return () => {
       window.removeEventListener('zy:favorites-changed', refreshFavorites);
       window.removeEventListener('zy:playback-history-changed', refreshPlaybackHistory);
+      window.removeEventListener('zy:library-scan-progress', refreshAfterLibraryScan);
+      window.removeEventListener('focus', refreshWhenPageReturns);
       window.removeEventListener('popstate', handleBrowserBack);
       if (musicGroupHistoryRef.current || seriesDetailHistoryRef.current) {
         musicGroupHistoryRef.current = false;
