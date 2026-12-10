@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createZyShareServer } from '../src/app.ts';
+import { closeDatabase, initDatabase, setSetting } from '../src/database/db.ts';
 import { waitForProbeQueue } from '../src/libraries/libraryScanner.ts';
 
 type JsonObject = Record<string, any>;
@@ -48,6 +49,12 @@ test('multi-source libraries merge folders, reconcile one source only, preserve 
   createFixtures(musicB, 3, 'Cancion', '.mp3');
 
   let server = await createZyShareServer({ port: 0, dbPath, disableVite: true });
+  // This suite uses small path-only placeholders to validate multi-source
+  // reconciliation. Real metadata extraction is covered by media integration
+  // tests; filename-only avoids classifying these deliberate dummy bytes as
+  // FFprobe failures.
+  const settingsDb = initDatabase(dbPath);
+  try { setSetting(settingsDb, 'metadataAgent', 'filename_only'); } finally { closeDatabase(settingsDb); }
   let baseUrl = '';
   const listen = async () => {
     await server.app.listen({ port: 0, host: '127.0.0.1' });
