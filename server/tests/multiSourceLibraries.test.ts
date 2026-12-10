@@ -105,6 +105,21 @@ test('multi-source libraries merge folders, reconcile one source only, preserve 
     );
     assert.equal(third.scan.addedFiles, 10);
 
+    // Windows paths are case-insensitive. Registering the same physical folder
+    // with different letter casing must be rejected instead of indexing it twice.
+    if (process.platform === 'win32') {
+      const duplicateCaseResponse = await fetch(
+        baseUrl + '/api/libraries/' + first.library.id + '/sources',
+        {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ folderPath: moviesC.toUpperCase() }),
+        }
+      );
+      assert.equal(duplicateCaseResponse.status, 409,
+        'the same Windows directory with different casing must not become a second source');
+    }
+
     const allMovies = await requestJson<{ total: number; items: Array<{ id: number; file_path: string; file_name: string }> }>(
       baseUrl + '/api/catalog/media?type=movie&limit=200',
       { headers: adminHeaders }
