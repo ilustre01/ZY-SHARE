@@ -106,6 +106,7 @@ test('server restart automatically imports new music tracks and music videos fro
       dbPath,
       disableVite: true,
       autoScanOnStart: true,
+      autoScanIntervalMs: 100,
     });
     await listen();
 
@@ -151,6 +152,38 @@ test('server restart automatically imports new music tracks and music videos fro
     assert.equal(videoScan.pendingFiles, 0);
     assert.equal(musicScan.metadataPendingFiles, 0);
     assert.equal(videoScan.metadataPendingFiles, 0);
+
+    // A new song added while the server is online must be discovered by the
+    // periodic sync, not only by restart or an administrator-triggered scan.
+    makeAudio(path.join(musicRoot, 'Artista', 'Album', 'Tema-03.flac'), 990);
+    let onlineMusicTotal = 0;
+    let onlineMusicScan: { status: string; addedFiles: number; pendingFiles?: number; metadataPendingFiles?: number } | undefined;
+    const onlineDeadline = Date.now() + 10_000;
+    while (Date.now() < onlineDeadline) {
+      const [music, libraries] = await Promise.all([
+        requestJson<{ total: number }>(baseUrl + '/api/catalog/media?type=music&limit=200', { headers }),
+        requestJson<{
+          scans: Array<{
+            libraryId: number;
+            status: string;
+            addedFiles: number;
+            pendingFiles?: number;
+            metadataPendingFiles?: number;
+          }>;
+        }>(baseUrl + '/api/libraries', { headers }),
+      ]);
+      onlineMusicTotal = music.total;
+      onlineMusicScan = libraries.scans.find((scan) => scan.libraryId === musicLibrary.library.id);
+      if (onlineMusicTotal === 3 && onlineMusicScan?.status === 'completed' &&
+          (onlineMusicScan.pendingFiles || 0) === 0 && (onlineMusicScan.metadataPendingFiles || 0) === 0) break;
+      await delay(50);
+    }
+    assert.equal(onlineMusicTotal, 3, 'periodic sync must discover a song added while server is running');
+    assert.ok(onlineMusicScan);
+    assert.equal(onlineMusicScan.status, 'completed');
+    assert.equal(onlineMusicScan.addedFiles, 1);
+    assert.equal(onlineMusicScan.pendingFiles, 0);
+    assert.equal(onlineMusicScan.metadataPendingFiles, 0);
   } finally {
     await waitForProbeQueue();
     await server.app.close();
