@@ -378,6 +378,13 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
        });
        assert.equal(progress.status, 200);
      }
+      const musicHistory = await fetch(`${baseUrl}/api/user/music-history?type=music`, { headers }).then((r) => r.json());
+      const videoHistory = await fetch(`${baseUrl}/api/user/music-history?type=video`, { headers }).then((r) => r.json());
+      assert.ok(musicHistory.items.some((item: { id: number }) => item.id === musicId));
+      assert.ok(videoHistory.items.some((item: { id: number }) => item.id === musicVideoId));
+      assert.ok(videoHistory.items.every((item: { id: number }) => item.id !== personalVideo.id),
+        'personal video must never enter music-video history');
+
     const homeBeforeRescan = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
     assert.ok(homeBeforeRescan.recentCatalogItems.some((item: { item_type: string; title: string }) => item.item_type === 'movie' && item.title === 'Prueba Local'));
     assert.ok(homeBeforeRescan.recentCatalogItems.some((item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Show Prueba'));

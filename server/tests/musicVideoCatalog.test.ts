@@ -13,9 +13,13 @@ import {
 function createCatalogDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE Users (id INTEGER PRIMARY KEY)');
-  db.exec('CREATE TABLE MediaFiles (id INTEGER PRIMARY KEY, media_type TEXT NOT NULL)');
+  db.exec('CREATE TABLE Libraries (id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT \'Otros\')');
+  db.prepare('INSERT INTO Libraries (id, name, category) VALUES (1, ?, ?)').run('Videoclips', 'Videos musicales');
+  db.exec('CREATE TABLE MediaFiles (id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, library_id INTEGER NOT NULL DEFAULT 1)');
   const migration = readFileSync(new URL('../migrations/009_music_video_catalog.sql', import.meta.url), 'utf8');
   db.exec(migration);
+  const typeOverrideMigration = readFileSync(new URL('../migrations/010_music_video_type_overrides.sql', import.meta.url), 'utf8');
+  db.exec(typeOverrideMigration);
   return db;
 }
 
@@ -112,6 +116,42 @@ test('manual genre and video-type decisions survive later metadata probes', () =
     assert.deepEqual(videoGenres.map((row) => row.name), ['Rap']);
     const type = db.prepare('SELECT music_video_type FROM MediaFiles WHERE id = 2').get() as { music_video_type: string };
     assert.equal(type.music_video_type, 'Visualizers');
+  } finally {
+    db.close();
+  }
+});
+
+test('generic videos are excluded from automatic music genres and song matching', () => {
+  const db = createCatalogDb();
+  try {
+    db.prepare('INSERT INTO Libraries (id, name, category) VALUES (2, ?, ?)').run('Vídeos personales', 'Otros');
+    db.prepare('INSERT INTO MediaFiles (id, media_type, library_id) VALUES (11, ?, 1), (12, ?, 2)').run('music', 'video');
+    syncMusicVideoMetadata(db, 11, 'music', { title: 'Mi Tema', artist: 'Artista', genre: 'Rock' });
+    syncMusicVideoMetadata(db, 12, 'video', { title: 'Mi Tema', artist: 'Artista', genre: 'Rock' });
+
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM MusicVideoMetadataIndex WHERE media_file_id = 12').get()?.total, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM MediaGenreAssignments WHERE media_file_id = 12').get()?.total, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM MusicVideoLinks').get()?.total, 0);
+
+    const rock = db.prepare("SELECT id FROM MusicVideoGenres WHERE scope = 'video' AND name = 'Rock'").get() as { id: number };
+    setManualMediaGenres(db, 12, 'video', [rock.id]);
+    syncMusicVideoMetadata(db, 12, 'video', { title: 'Mi Tema', artist: 'Artista', genre: 'Rock' });
+    assert.equal(db.prepare('SELECT source FROM MusicVideoLinks WHERE song_media_id = 11').get()?.source, 'automatic');
+  } finally {
+    db.close();
+  }
+});
+
+test('manual video type clearing is preserved during later metadata scans', () => {
+  const db = createCatalogDb();
+  try {
+    db.prepare("INSERT INTO MediaFiles (id, media_type, music_video_type) VALUES (21, 'video', '')").run();
+    db.prepare('INSERT INTO MediaVideoTypeOverrides (media_file_id) VALUES (21)').run();
+    syncMusicVideoMetadata(db, 21, 'video', {
+      title: 'Clip', artist: 'Artista', genre: 'Pop', video_type: 'official video',
+    });
+    const row = db.prepare('SELECT music_video_type FROM MediaFiles WHERE id = 21').get() as { music_video_type: string };
+    assert.equal(row.music_video_type, '');
   } finally {
     db.close();
   }
