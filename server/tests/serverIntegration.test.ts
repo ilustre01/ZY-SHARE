@@ -377,8 +377,9 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     const photoScanResponse = await fetch(`${baseUrl}/api/libraries/${photoLibraryId}/scan`, {
       method: 'POST', headers,
     });
-    assert.equal(photoScanResponse.status, 200);
-    const photoScan = await photoScanResponse.json() as { scan: { addedFiles: number } };
+    const photoScanText = await photoScanResponse.text();
+    assert.equal(photoScanResponse.status, 200, photoScanText);
+    const photoScan = JSON.parse(photoScanText) as { scan: { addedFiles: number } };
     assert.equal(photoScan.scan.addedFiles, 1,
       'existing photo libraries must keep scanning after photo libraries are removed from the selector');
 
