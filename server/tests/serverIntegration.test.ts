@@ -375,7 +375,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     ]);
     const photoLibraryId = createLegacyLibrary('Fotos de prueba', 'Fotografías', photosDir);
     const photoScanResponse = await fetch(`${baseUrl}/api/libraries/${photoLibraryId}/scan`, {
-      method: 'POST', headers,
+      method: 'POST', headers, body: JSON.stringify({}),
     });
     const photoScanText = await photoScanResponse.text();
     assert.equal(photoScanResponse.status, 200, photoScanText);
@@ -401,7 +401,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
      fs.copyFileSync(sampleMp4, path.join(personalVideoDir, 'Video.Personal.mp4'));
      const personalVideoLibraryId = createLegacyLibrary('Vídeos personales', 'Vídeos personales', personalVideoDir);
      const personalVideoScanResponse = await fetch(`${baseUrl}/api/libraries/${personalVideoLibraryId}/scan`, {
-       method: 'POST', headers,
+       method: 'POST', headers, body: JSON.stringify({}),
      });
      assert.equal(personalVideoScanResponse.status, 200);
      const personalVideoScan = await personalVideoScanResponse.json() as { scan: { addedFiles: number } };
