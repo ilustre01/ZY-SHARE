@@ -749,12 +749,28 @@ export function registerApiRoutes(
         favorites: [],
         myList: [],
         recommendations: [],
+        sectionErrors: [],
       };
     }
 
     const placeholders = allowedIds.map(() => '?').join(',');
+    const homeSectionErrors: string[] = [];
+    const runHomeSection = <T>(section: string, query: () => T, fallback: T): T => {
+      try {
+        return query();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        homeSectionErrors.push(section);
+        console.error('[ZY SHARE] /api/catalog/home section failed:', {
+          section,
+          message: detail,
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+        return fallback;
+      }
+    };
 
-    const continueWatching = db
+    const continueWatching = runHomeSection('continueWatching', () => db
       .prepare(
         `SELECT h.position_sec, h.duration_sec, h.last_played_at,
                 m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.extension, m.duration_sec as total_duration_sec,
@@ -770,9 +786,9 @@ export function registerApiRoutes(
          ORDER BY h.last_played_at DESC
          LIMIT 12`
       )
-      .all(user.id, ...allowedIds);
+      .all(user.id, ...allowedIds), []);
 
-    const recentlyPlayedMusicVideos = db
+    const recentlyPlayedMusicVideos = runHomeSection('recentlyPlayedMusicVideos', () => db
       .prepare(
         `SELECT m.*, m.id AS media_file_id, h.last_played_at
          FROM PlaybackHistory h
@@ -788,9 +804,9 @@ export function registerApiRoutes(
          ORDER BY h.last_played_at DESC, m.id DESC
          LIMIT 16`
       )
-      .all(user.id, ...allowedIds);
+      .all(user.id, ...allowedIds), []);
 
-    const recentlyAdded = db
+    const recentlyAdded = runHomeSection('recentlyAdded', () => db
       .prepare(
         `WITH ranked_recent AS (
            SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec,
@@ -812,9 +828,9 @@ export function registerApiRoutes(
          ORDER BY created_at DESC, media_file_id DESC
          LIMIT 100`
       )
-      .all(...allowedIds);
+      .all(...allowedIds), []);
 
-    const mostPlayed = db
+    const mostPlayed = runHomeSection('mostPlayed', () => db
       .prepare(
         `SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec, m.play_count, m.thumbnail_path,
                 mv.id as movie_id, mv.title as movie_title,
@@ -827,9 +843,9 @@ export function registerApiRoutes(
          ORDER BY m.play_count DESC
          LIMIT 12`
       )
-      .all(...allowedIds);
+      .all(...allowedIds), []);
 
-    const favorites = (db
+    const favorites = runHomeSection('favorites', () => (db
       .prepare(
         `SELECT f.target_type, f.target_id,
                 m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.duration_sec,
@@ -848,9 +864,9 @@ export function registerApiRoutes(
          ORDER BY f.created_at DESC`
       )
       .all(user.id) as Array<Record<string, unknown>>)
-      .filter((item) => item.media_type !== 'photo' && (item.library_id == null || canAccessLibrary(user, Number(item.library_id))));
+      .filter((item) => item.media_type !== 'photo' && (item.library_id == null || canAccessLibrary(user, Number(item.library_id)))), [] as Array<Record<string, unknown>>);
 
-    const myList = (db
+    const myList = runHomeSection('myList', () => (db
       .prepare(
         `SELECT ml.target_type, ml.target_id,
                 m.id as media_file_id, m.file_name, m.media_type, m.thumbnail_path, m.duration_sec,
@@ -869,10 +885,10 @@ export function registerApiRoutes(
          ORDER BY ml.created_at DESC`
       )
       .all(user.id) as Array<Record<string, unknown>>)
-      .filter((item) => item.library_id == null || canAccessLibrary(user, Number(item.library_id)));
+      .filter((item) => item.library_id == null || canAccessLibrary(user, Number(item.library_id))), [] as Array<Record<string, unknown>>);
 
     // Recommendations purely derived from items actually inside user's authorized library
-    const recommendations = db
+    const recommendations = runHomeSection('recommendations', () => db
       .prepare(
         `SELECT m.id as media_file_id, m.file_name, m.media_type, m.duration_sec, m.thumbnail_path,
                 mv.id as movie_id, mv.title as movie_title, mv.year as movie_year, mv.genres_json
@@ -883,12 +899,12 @@ export function registerApiRoutes(
          ORDER BY m.play_count DESC, m.created_at DESC
          LIMIT 10`
       )
-      .all(...allowedIds, user.id);
+      .all(...allowedIds, user.id), []);
 
     // One "recent" card per movie and per series. Series are sourced from
     // the Series table, not Episodes, so adding another season or episode
     // never duplicates an existing show or resets its original added date.
-    const recentCatalogItems = db.prepare(
+    const recentCatalogItems = runHomeSection('recentCatalogItems', () => db.prepare(
       `SELECT * FROM (
          SELECT 'movie' AS item_type, mv.id AS item_id, m.id AS media_file_id,
                 mv.title AS title, mv.year AS year, mv.created_at AS added_at
@@ -915,9 +931,19 @@ export function registerApiRoutes(
        )
        ORDER BY datetime(added_at) DESC, item_type ASC, item_id DESC
        LIMIT 25`
-    ).all(...allowedIds, ...allowedIds);
+    ).all(...allowedIds, ...allowedIds), []);
 
-    return { continueWatching, recentlyPlayedMusicVideos, recentlyAdded, recentCatalogItems, mostPlayed, favorites, myList, recommendations };
+    return {
+      continueWatching,
+      recentlyPlayedMusicVideos,
+      recentlyAdded,
+      recentCatalogItems,
+      mostPlayed,
+      favorites,
+      myList,
+      recommendations,
+      sectionErrors: homeSectionErrors,
+    };
   });
 
   app.get('/api/catalog/movies', { preHandler: requireAuth }, async (req) => {
