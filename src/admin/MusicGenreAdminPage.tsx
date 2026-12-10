@@ -32,12 +32,13 @@ export function MusicGenreAdminPage() {
   const [pending, setPending] = useState<PendingRecord[]>([]);
   const [songCandidates, setSongCandidates] = useState<MediaCandidate[]>([]);
   const [videoCandidates, setVideoCandidates] = useState<MediaCandidate[]>([]);
+  const [pendingVideoCandidates, setPendingVideoCandidates] = useState<MediaCandidate[]>([]);
   const [linkSongId, setLinkSongId] = useState('');
   const [linkVideoId, setLinkVideoId] = useState('');
   const [candidateQuery, setCandidateQuery] = useState('');
   const [selectedPendingIds, setSelectedPendingIds] = useState<number[]>([]);
   const [pendingGenreIds, setPendingGenreIds] = useState<number[]>([]);
-  const [pendingVideoType, setPendingVideoType] = useState('');
+  const [pendingVideoType, setPendingVideoType] = useState('__keep__');
   const [scope, setScope] = useState<'music' | 'video'>('music');
   const [name, setName] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -55,12 +56,14 @@ export function MusicGenreAdminPage() {
       setGenres(result.genres);
       setPending(result.pending || []);
       const query = candidateQuery.trim() ? '&q=' + encodeURIComponent(candidateQuery.trim()) : '';
-      const [songs, videos] = await Promise.all([
+      const [songs, videos, pendingVideos] = await Promise.all([
         apiFetch<{ items: MediaCandidate[] }>('/api/admin/music-video-candidates?kind=music' + query),
         apiFetch<{ items: MediaCandidate[] }>('/api/admin/music-video-candidates?kind=video' + query),
+        apiFetch<{ items: MediaCandidate[] }>('/api/admin/music-video-candidates?kind=video&eligibleOnly=1' + query),
       ]);
       setSongCandidates(songs.items);
       setVideoCandidates(videos.items);
+      setPendingVideoCandidates(pendingVideos.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudieron cargar los géneros');
     } finally {
@@ -152,13 +155,13 @@ export function MusicGenreAdminPage() {
       scope,
       mediaIds: selectedPendingIds,
       genreIds: pendingGenreIds,
-      ...(scope === 'video' ? { videoType: pendingVideoType } : {}),
+      ...(scope === 'video' && pendingVideoType !== '__keep__' ? { videoType: pendingVideoType } : {}),
     };
     try {
       await apiFetch('/api/admin/music-genres/bulk-assign', { method: 'POST', body: JSON.stringify(body) });
       setSelectedPendingIds([]);
       setPendingGenreIds([]);
-      setPendingVideoType('');
+      setPendingVideoType('__keep__');
       setFeedback('Clasificación manual guardada para los elementos seleccionados.');
       await load();
     } catch (err) {
@@ -197,7 +200,7 @@ export function MusicGenreAdminPage() {
 
   const visible = genres.filter((genre) => genre.scope === scope);
   const pendingCount = pending.find((entry) => entry.media_type === scope)?.total || 0;
-  const visibleCandidates = scope === 'music' ? songCandidates : videoCandidates;
+  const visibleCandidates = scope === 'music' ? songCandidates : pendingVideoCandidates;
   const unclassifiedCandidates = visibleCandidates.filter((item) => item.has_manual_override !== 1 && parseMusicVideoGenres(item.genres_json).length === 0);
 
   return (
@@ -275,7 +278,8 @@ export function MusicGenreAdminPage() {
             {scope === 'video' && (
               <select value={pendingVideoType} onChange={(event) => setPendingVideoType(event.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-[#060913]">
-                <option value="">Sin tipo específico</option>
+                <option value="__keep__">Mantener tipo actual</option>
+                <option value="">Sin tipo específico / limpiar tipo</option>
                 {['Videoclips oficiales','Lyric Videos','Visualizers','Audio oficial','Presentaciones en vivo','Conciertos','Sesiones acústicas','Videos de baile','Freestyle','Detrás de cámaras'].map((type) => <option key={type} value={type}>{type}</option>)}
               </select>
             )}
