@@ -376,7 +376,9 @@ export function registerApiRoutes(
       createIfMissing?: boolean; isPrivate?: boolean;
     };
     const name = (body.name || '').trim();
-    const category = (body.category || 'Películas').trim();
+    const category = body.category === undefined
+      ? 'Películas'
+      : (typeof body.category === 'string' ? body.category.trim() : '');
     if (!isLibraryCategory(category)) {
       return reply.code(400).send({
         error: 'Categoría de biblioteca no válida. Opciones disponibles: ' + LIBRARY_CATEGORIES.join(', '),
@@ -572,8 +574,10 @@ export function registerApiRoutes(
       | undefined;
     if (!existing) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
 
-    const nextCategory = body.category === undefined ? undefined : body.category.trim();
-    if (nextCategory !== undefined && !isLibraryCategory(nextCategory)) {
+    const nextCategory = body.category === undefined
+      ? undefined
+      : (typeof body.category === 'string' ? body.category.trim() : '');
+    if (body.category !== undefined && !isLibraryCategory(nextCategory)) {
       return reply.code(400).send({
         error: 'Categoría de biblioteca no válida. Opciones disponibles: ' + LIBRARY_CATEGORIES.join(', '),
       });
