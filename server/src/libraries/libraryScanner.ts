@@ -252,7 +252,7 @@ export async function scanLibrary(
   }
 
   scanningLibraries.add(libraryId);
-  const aggregate: ScanProgress = { libraryId, libraryName: lib.name, status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, foldersFound: 0, foldersScanned: 0, filesDiscovered: 0, processedFiles: 0, pendingFiles: 0, errorFiles: 0, skippedFiles: 0, progressPercent: null };
+  const aggregate: ScanProgress = { libraryId, libraryName: lib.name, status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0, foldersFound: 0, foldersScanned: 0, filesDiscovered: 0, processedFiles: 0, pendingFiles: 0, metadataPendingFiles: 0, errorFiles: 0, skippedFiles: 0, progressPercent: null };
   activeScans.set(libraryId, aggregate);
   onProgress?.({ ...aggregate });
   const errors: string[] = [];
@@ -274,6 +274,7 @@ export async function scanLibrary(
       aggregate.filesDiscovered = (aggregate.filesDiscovered || 0) + (result.filesDiscovered || 0);
       aggregate.processedFiles = (aggregate.processedFiles || 0) + (result.processedFiles || 0);
       aggregate.pendingFiles = (aggregate.pendingFiles || 0) + (result.pendingFiles || 0);
+      aggregate.metadataPendingFiles = (aggregate.metadataPendingFiles || 0) + (result.metadataPendingFiles || 0);
       aggregate.errorFiles = (aggregate.errorFiles || 0) + (result.errorFiles || 0);
       aggregate.skippedFiles = (aggregate.skippedFiles || 0) + (result.skippedFiles || 0);
       if (result.progressPercent === null) unknownSourceTotals = true;
