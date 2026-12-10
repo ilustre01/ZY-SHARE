@@ -254,7 +254,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
               1. Agrega tus carpetas locales
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Autoriza directorios reales de tu disco duro para Películas, Series, Música o Vídeos.
+              Autoriza directorios reales de tu disco duro para Películas, Series, Música o Vídeos musicales.
             </p>
             {isAdmin && (
               <button
