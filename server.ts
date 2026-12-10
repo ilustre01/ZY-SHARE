@@ -13,7 +13,7 @@ async function main() {
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '0.0.0.0';
 
-  const { app } = await createZyShareServer({ port, host });
+  const { app } = await createZyShareServer({ port, host, autoScanOnStart: true });
 
   // UDP discovery is an optional convenience. A bind error must not stop the
   // HTTP server or remove the existing manual-IP/Internet connection methods.
