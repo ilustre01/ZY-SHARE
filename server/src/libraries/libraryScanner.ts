@@ -109,7 +109,7 @@ export function getMimeTypeForExt(ext: string): string {
 }
 
 function normalizeLibraryCategoryKey(value: string): string {
-  return value.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLocaleLowerCase();
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase();
 }
 
 export function inferMediaType(libraryCategory: string, ext: string): string | null {
