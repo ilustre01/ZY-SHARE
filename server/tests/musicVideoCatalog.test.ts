@@ -60,7 +60,7 @@ test('genre unification preserves existing media assignments and genre IDs', () 
     const assignment = db.prepare(
       'SELECT a.genre_id, a.source, g.name FROM MediaGenreAssignments a JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = 77'
     ).get() as { genre_id: number; source: string; name: string };
-    assert.deepEqual(assignment, { genre_id: existing.id, source: 'manual', name: 'Música instrumental' });
+    assert.deepEqual({ ...assignment }, { genre_id: existing.id, source: 'manual', name: 'Música instrumental' });
   } finally {
     db.close();
   }
