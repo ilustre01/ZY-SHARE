@@ -42,13 +42,21 @@ test('recursive media discovery reads hundreds of media paths across 100+ nested
   }
 });
 
-test('media classifier accepts commonly used FFmpeg audio and video containers', () => {
+test('media classifier accepts all four canonical library categories', () => {
   assert.equal(inferMediaType('Música', '.ac3'), 'music');
   assert.equal(inferMediaType('Música', '.mka'), 'music');
   assert.equal(inferMediaType('Películas', '.mpeg'), 'movie');
   assert.equal(inferMediaType('Series', '.mkv'), 'episode');
-  assert.equal(inferMediaType('Vídeos', '.wmv'), 'video');
-  assert.equal(inferMediaType('Vídeos', '.3gp'), 'video');
+  assert.equal(inferMediaType('Vídeos musicales', '.mp4'), 'video');
+  assert.equal(inferMediaType('Vídeos musicales', '.mkv'), 'video');
+});
+
+test('retired library labels remain scan-compatible without becoming selectable categories', () => {
+  assert.equal(inferMediaType('Anime', '.mkv'), 'episode');
+  assert.equal(inferMediaType('Documentales', '.mp4'), 'movie');
+  assert.equal(inferMediaType('Vídeos personales', '.mp4'), 'video');
+  assert.equal(inferMediaType('Fotografías', '.jpg'), 'photo');
+  assert.equal(inferMediaType('Otras bibliotecas', '.mp4'), 'video');
 });
 
 test('full SQLite scan imports hundreds of songs and videos across 100+ folders and stays duplicate-free', async () => {
