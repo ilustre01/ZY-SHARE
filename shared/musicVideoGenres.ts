@@ -2,16 +2,14 @@ export const MUSIC_GENRES = [
   'Pop', 'Rock', 'Hip-Hop', 'Rap', 'Trap', 'Reguetón', 'Dembow', 'Reparto',
   'Dancehall', 'Afrobeat', 'R&B', 'Salsa', 'Bachata', 'Merengue',
   'Música electrónica', 'Techno', 'House', 'Jazz', 'Blues', 'Reggae',
-  'Música clásica', 'Instrumental', 'Música cristiana', 'Música romántica',
+  'Música clásica', 'Música instrumental', 'Música cristiana', 'Música romántica',
   'Música latina', 'Otros', 'Sin género',
 ] as const;
 
-export const VIDEO_GENRES = [
-  'Reguetón', 'Trap', 'Dembow', 'Reparto', 'Dancehall', 'Afrobeat', 'Hip-Hop',
-  'Rap', 'Pop', 'Rock', 'R&B', 'Salsa', 'Bachata', 'Merengue',
-  'Música electrónica', 'House', 'Techno', 'Reggae', 'Jazz', 'Música latina',
-  'Música romántica', 'Música cristiana', 'Música instrumental', 'Otros', 'Sin género',
-] as const;
+// Music and music-video browsing share the same canonical taxonomy. The
+// database keeps separate rows per scope so their counts and artwork remain
+// independent while genre names stay consistent across both sections.
+export const VIDEO_GENRES = MUSIC_GENRES;
 
 export const MUSIC_VIDEO_TYPES = [
   'Videoclips oficiales',
