@@ -226,7 +226,11 @@ export async function probeMediaFile(filePath: string): Promise<ProbedMediaInfo 
 
     const videoStream = parsed.streams?.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
     const audioStream = parsed.streams?.find((s) => s.codec_type === 'audio');
-    const rawTags = { ...(parsed.format?.tags || {}), ...(audioStream?.tags || {}) };
+    const rawTags = {
+      ...(parsed.format?.tags || {}),
+      ...(videoStream?.tags || {}),
+      ...(audioStream?.tags || {}),
+    };
     const metadata: Record<string, string> = {};
     for (const [k, v] of Object.entries(rawTags)) {
       if (typeof v === 'string') {

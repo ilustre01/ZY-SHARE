@@ -165,8 +165,17 @@ export function MediaPlayerModal({
         : (detail.media.media_type === 'music' || detail.media.media_type === 'video' ? metadataTitle : detail.media.file_name))
     : 'Cargando...';
 
+  const historyNotifiedForMediaRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    historyNotifiedForMediaRef.current = null;
+  }, [streamMediaId]);
+
   function saveProgress(pos: number, dur: number, completed = false) {
     if (!detail) return;
+    const shouldNotifyHistory = completed ||
+      (pos <= 2 && historyNotifiedForMediaRef.current !== streamMediaId);
+    if (pos <= 2) historyNotifiedForMediaRef.current = streamMediaId;
     void apiFetch('/api/playback/progress', {
       method: 'POST',
       body: JSON.stringify({
@@ -177,6 +186,8 @@ export function MediaPlayerModal({
         title,
         mode: streamMode === 'direct' ? 'Direct Play' : streamMode === 'direct_stream' ? 'Direct Stream' : `Transcode ${transcodeQuality}`,
       }),
+    }).then(() => {
+      if (shouldNotifyHistory) window.dispatchEvent(new Event('zy:playback-history-changed'));
     }).catch(() => {});
   }
 

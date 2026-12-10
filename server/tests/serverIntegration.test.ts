@@ -367,6 +367,9 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
      assert.ok(personalVideo, 'personal video should remain available in the general catalogue');
      const musicVideoOnlyCatalog = await fetch(`${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }).then((r) => r.json());
      assert.equal(musicVideoOnlyCatalog.items.length, 1, 'personal videos must stay out of the music-video catalogue');
+     const videoGenres = await fetch(`${baseUrl}/api/catalog/genres?scope=video`, { headers }).then((r) => r.json());
+     const noVideoGenre = videoGenres.genres.find((genre: { name: string }) => genre.name === 'Sin género');
+     assert.equal(noVideoGenre.media_count, 1, 'only eligible music videos should be counted under Sin género');
 
      for (const id of [musicId, musicVideoId, personalVideo.id]) {
        const progress = await fetch(`${baseUrl}/api/playback/progress`, {

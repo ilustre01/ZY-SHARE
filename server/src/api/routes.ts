@@ -33,7 +33,7 @@ import { isPathInsideAnyDirectory, isPathInsideDirectory, sanitizeFolderInput } 
 import { MemoryRateLimiter } from '../security/rateLimit.ts';
 import { streamFileWithRange } from '../streaming/rangeStreamer.ts';
 import { convertSubtitleFileToVtt } from '../streaming/subtitleService.ts';
-import { makeGenreSlug, MUSIC_VIDEO_TYPES, setManualMediaGenres } from '../libraries/musicVideoCatalog.ts';
+import { makeGenreSlug, MUSIC_VIDEO_TYPES, musicVideoEligibilitySql, setManualMediaGenres } from '../libraries/musicVideoCatalog.ts';
 import {
   clearPlaybackHeartbeat,
   detectLanAddresses,
@@ -778,18 +778,7 @@ export function registerApiRoutes(
            AND m.library_id IN (${placeholders})
            AND (
              m.media_type = 'music'
-             OR LOWER(l.category) LIKE '%music video%'
-             OR LOWER(l.category) LIKE '%videoclip%'
-             OR LOWER(l.category) LIKE '%videos musicales%'
-             OR LOWER(l.category) LIKE '%vídeos musicales%'
-             OR COALESCE(m.music_video_type, '') <> ''
-             OR EXISTS (
-               SELECT 1 FROM MediaGenreAssignments ga
-               JOIN MusicVideoGenres gg ON gg.id = ga.genre_id
-               WHERE ga.media_file_id = m.id AND gg.scope = 'video'
-             )
-             OR EXISTS (SELECT 1 FROM MediaGenreOverrides mo WHERE mo.media_file_id = m.id)
-             OR EXISTS (SELECT 1 FROM MusicVideoLinks ml WHERE ml.video_media_id = m.id)
+             OR ${musicVideoEligibilitySql('m')}
            )
          ORDER BY h.last_played_at DESC, m.id DESC
          LIMIT 16`
@@ -1217,18 +1206,7 @@ export function registerApiRoutes(
     const allowedIds = libraries.map((item) => item.id).filter((id) => canAccessLibrary(req.zyUser!, id));
     if (allowedIds.length === 0) return { genres: [] };
     const placeholders = allowedIds.map(() => '?').join(',');
-    const musicVideoOnlyFilter = scope === 'video' ? `
-         AND (
-           EXISTS (SELECT 1 FROM Libraries l WHERE l.id = m.library_id AND (
-             LOWER(l.category) LIKE '%music video%' OR LOWER(l.category) LIKE '%videoclip%'
-             OR LOWER(l.category) LIKE '%videos musicales%' OR LOWER(l.category) LIKE '%vídeos musicales%'
-           ))
-           OR m.music_video_type <> ''
-           OR EXISTS (SELECT 1 FROM MediaGenreAssignments a2 JOIN MusicVideoGenres g2 ON g2.id = a2.genre_id
-                      WHERE a2.media_file_id = m.id AND g2.scope = 'video')
-           OR EXISTS (SELECT 1 FROM MediaGenreOverrides o WHERE o.media_file_id = m.id)
-           OR EXISTS (SELECT 1 FROM MusicVideoLinks ml WHERE ml.video_media_id = m.id)
-         )` : '';
+    const musicVideoOnlyFilter = scope === 'video' ? ' AND ' + musicVideoEligibilitySql('m') : '';
     const rows = db.prepare(
       `SELECT g.id, g.scope, g.name, g.slug, g.image_path, g.sort_order, g.is_custom,
               COUNT(DISTINCT m.id) AS media_count
@@ -1277,12 +1255,14 @@ export function registerApiRoutes(
       `SELECT g.id, g.scope, g.name, g.slug, g.image_path, g.sort_order, g.is_custom,
               (SELECT COUNT(DISTINCT a.media_file_id) FROM MediaGenreAssignments a
                JOIN MediaFiles m ON m.id = a.media_file_id
-               WHERE a.genre_id = g.id AND m.is_missing = 0) AS media_count
+               WHERE a.genre_id = g.id AND m.is_missing = 0
+                 AND (g.scope <> 'video' OR ${musicVideoEligibilitySql('m')})) AS media_count
        FROM MusicVideoGenres g ORDER BY g.scope, g.sort_order, g.name`
     ).all();
     const pending = db.prepare(
       `SELECT m.media_type, COUNT(*) AS total FROM MediaFiles m
        WHERE m.is_missing = 0 AND m.media_type IN ('music','video')
+         AND (m.media_type = 'music' OR (m.media_type = 'video' AND ${musicVideoEligibilitySql('m')}))
          AND NOT EXISTS (SELECT 1 FROM MediaGenreAssignments a WHERE a.media_file_id = m.id)
          AND NOT EXISTS (SELECT 1 FROM MediaGenreOverrides o WHERE o.media_file_id = m.id)
        GROUP BY m.media_type`
@@ -1407,7 +1387,11 @@ export function registerApiRoutes(
       for (const item of media) setManualMediaGenres(db, item.id, scope, genreIds);
       if (scope === 'video' && body.videoType !== undefined) {
         const updateType = db.prepare('UPDATE MediaFiles SET music_video_type = ? WHERE id = ?');
-        for (const item of media) updateType.run(String(body.videoType), item.id);
+        const markTypeOverride = db.prepare('INSERT OR IGNORE INTO MediaVideoTypeOverrides (media_file_id) VALUES (?)');
+        for (const item of media) {
+          updateType.run(String(body.videoType), item.id);
+          markTypeOverride.run(item.id);
+        }
       }
       db.exec('COMMIT');
     } catch (error) {
@@ -1593,6 +1577,37 @@ export function registerApiRoutes(
     return { ok: true };
   });
 
+  // Personal listening/viewing history reuses PlaybackHistory and is scoped to each signed-in user.
+  app.get('/api/user/music-history', { preHandler: requireAuth }, async (req) => {
+    const query = req.query as { type?: string; limit?: string };
+    const mediaType = query.type === 'video' ? 'video' : 'music';
+    const requestedLimit = Number(query.limit);
+    const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, Math.floor(requestedLimit))) : 40;
+    const libraries = db.prepare('SELECT id FROM Libraries').all() as Array<{ id: number }>;
+    const allowedIds = libraries.map((row) => row.id).filter((id) => canAccessLibrary(req.zyUser!, id));
+    if (allowedIds.length === 0) return { items: [] };
+    const placeholders = allowedIds.map(() => '?').join(',');
+    const eligibleVideo = mediaType === 'video' ? ' AND ' + musicVideoEligibilitySql('m') : '';
+    const rows = db.prepare(
+      `SELECT m.id, m.library_id, m.file_name, m.relative_path, m.media_type, m.extension,
+              m.size_bytes, m.duration_sec, m.thumbnail_path, m.metadata_json, m.music_video_type,
+              m.created_at, h.position_sec, h.duration_sec AS history_duration_sec,
+              h.completed, h.last_played_at,
+              COALESCE((SELECT json_group_array(g.name) FROM MediaGenreAssignments a
+                        JOIN MusicVideoGenres g ON g.id = a.genre_id
+                        WHERE a.media_file_id = m.id), '[]') AS genres_json,
+              (SELECT 1 FROM Favorites f
+               WHERE f.user_id = h.user_id AND f.target_type = 'media' AND f.target_id = m.id) AS is_favorite
+       FROM PlaybackHistory h
+       JOIN MediaFiles m ON m.id = h.media_file_id
+       WHERE h.user_id = ? AND m.media_type = ? AND m.is_missing = 0
+         AND m.library_id IN (${placeholders})${eligibleVideo}
+       ORDER BY h.last_played_at DESC, h.id DESC
+       LIMIT ?`
+    ).all(req.zyUser!.id, mediaType, ...allowedIds, limit);
+    return { items: rows };
+  });
+
   app.get('/api/catalog/media', { preHandler: requireAuth }, async (req) => {
     const user = req.zyUser!;
     const q = (req.query as { type?: string; libraryId?: string; q?: string; page?: string; limit?: string; musicVideos?: string });
@@ -1624,22 +1639,7 @@ export function registerApiRoutes(
       whereParams.push(q.type);
     }
     if (q.type === 'video' && q.musicVideos === '1') {
-      // The Videos section is exclusively for musical content. General/personal
-      // videos remain indexed and can be reviewed by admins via the candidate endpoint.
-      where.push(`(
-        LOWER(l.category) LIKE '%music video%'
-        OR LOWER(l.category) LIKE '%videoclip%'
-        OR LOWER(l.category) LIKE '%videos musicales%'
-        OR LOWER(l.category) LIKE '%vídeos musicales%'
-        OR m.music_video_type <> ''
-        OR EXISTS (
-          SELECT 1 FROM MediaGenreAssignments ga
-          JOIN MusicVideoGenres gg ON gg.id = ga.genre_id
-          WHERE ga.media_file_id = m.id AND gg.scope = 'video'
-        )
-        OR EXISTS (SELECT 1 FROM MediaGenreOverrides mo WHERE mo.media_file_id = m.id)
-        OR EXISTS (SELECT 1 FROM MusicVideoLinks ml WHERE ml.video_media_id = m.id)
-      )`);
+      where.push(musicVideoEligibilitySql('m'));
     }
 
     if (q.libraryId) {
@@ -1683,10 +1683,14 @@ export function registerApiRoutes(
                 COALESCE(
                   (SELECT ml.video_media_id FROM MusicVideoLinks ml
                    JOIN MediaFiles linked ON linked.id = ml.video_media_id
-                   WHERE ml.song_media_id = m.id AND linked.is_missing = 0 AND linked.library_id IN (${placeholders})),
+                   WHERE ml.song_media_id = m.id AND linked.is_missing = 0
+                     AND linked.library_id IN (${placeholders})
+                     AND (ml.source = 'manual' OR ${musicVideoEligibilitySql('linked')})),
                   (SELECT ml.song_media_id FROM MusicVideoLinks ml
                    JOIN MediaFiles linked ON linked.id = ml.song_media_id
-                   WHERE ml.video_media_id = m.id AND linked.is_missing = 0 AND linked.library_id IN (${placeholders}))
+                   WHERE ml.video_media_id = m.id AND linked.media_type = 'music'
+                     AND linked.is_missing = 0 AND linked.library_id IN (${placeholders})
+                     AND (ml.source = 'manual' OR ${musicVideoEligibilitySql('m')}))
                 ) AS linked_media_file_id,
                 mv.title as movie_title, mv.overview as movie_overview, mv.year as movie_year,
                 ep.title as episode_title, ep.season_number, ep.episode_number, sr.title as series_title,
@@ -1750,10 +1754,18 @@ export function registerApiRoutes(
       String(check.media.audio_codec)
     );
     const linkedMedia = db.prepare(
-      `SELECT CASE WHEN song_media_id = ? THEN video_media_id ELSE song_media_id END AS media_file_id
+      `SELECT CASE WHEN song_media_id = ? THEN video_media_id ELSE song_media_id END AS media_file_id,
+              CASE WHEN song_media_id = ? THEN 'video' ELSE 'music' END AS linked_kind,
+              source
        FROM MusicVideoLinks WHERE song_media_id = ? OR video_media_id = ?`
-    ).get(id, id, id) as { media_file_id: number } | undefined;
-    const linkedMediaFileId = linkedMedia &&
+    ).get(id, id, id, id) as { media_file_id: number; linked_kind: string; source: string } | undefined;
+    const videoIdToValidate = linkedMedia?.linked_kind === 'video'
+      ? linkedMedia.media_file_id
+      : check.media.media_type === 'video' ? id : null;
+    const linkedVideoEligible = !videoIdToValidate || linkedMedia?.source === 'manual' ||
+      Boolean(db.prepare(`SELECT ${musicVideoEligibilitySql('linked')} AS eligible
+                          FROM MediaFiles linked WHERE linked.id = ?`).get(videoIdToValidate)?.eligible);
+    const linkedMediaFileId = linkedMedia && linkedVideoEligible &&
       assertMediaFileAccessible(req.zyUser!, Number(linkedMedia.media_file_id)).ok
       ? Number(linkedMedia.media_file_id)
       : null;

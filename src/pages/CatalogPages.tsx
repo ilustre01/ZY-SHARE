@@ -4,6 +4,7 @@ import {
   Film,
   Tv2,
   Music,
+  History as HistoryIcon,
   Image as ImageIcon,
   Video,
   Edit3,
@@ -18,6 +19,7 @@ import {
 import { apiFetch, buildGenreImageUrl, buildMediaStreamUrl, buildPosterUrl, buildThumbnailUrl } from '../services/api';
 import type { AppSection, MediaItem, MovieRecord, PlaybackQueueItem, SeriesRecord } from '../types/zy';
 import { formatBytes, formatDuration } from '../utils/formatters';
+import { shuffleMusicTracks } from '../utils/musicMix.ts';
 import { MOVIE_GENRES, parseMovieGenres } from '../../shared/movieGenres.ts';
 import { SERIES_GENRES, parseSeriesGenres } from '../../shared/seriesGenres.ts';
 import { chunkIntoRows } from '../utils/carouselRows.ts';
@@ -139,7 +141,9 @@ export function CatalogPage({
   const [selectedMovieGenre, setSelectedMovieGenre] = useState('Todas');
   const [selectedSeriesGenre, setSelectedSeriesGenre] = useState('Todas');
   const [editingSeries, setEditingSeries] = useState<SeriesRecord | null>(null);
-  const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks' | 'playlists'>('albums');
+  const [musicView, setMusicView] = useState<'albums' | 'folders' | 'tracks' | 'playlists' | 'history'>('albums');
+  const [musicHistoryItems, setMusicHistoryItems] = useState<MediaItem[]>([]);
+  const [videoHistoryItems, setVideoHistoryItems] = useState<MediaItem[]>([]);
   const [selectedMusicGroup, setSelectedMusicGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [favoriteAlbumKeys, setFavoriteAlbumKeys] = useState<string[]>([]);
@@ -198,6 +202,12 @@ export function CatalogPage({
         movie.media_file_id === targetId ? { ...movie, is_favorite: result.active ? 1 : 0 } : movie
       ));
       setMediaItems((previous) => previous.map((item) =>
+        item.id === targetId ? { ...item, is_favorite: result.active ? 1 : 0 } : item
+      ));
+      setMusicHistoryItems((previous) => previous.map((item) =>
+        item.id === targetId ? { ...item, is_favorite: result.active ? 1 : 0 } : item
+      ));
+      setVideoHistoryItems((previous) => previous.map((item) =>
         item.id === targetId ? { ...item, is_favorite: result.active ? 1 : 0 } : item
       ));
       setSelectedSeries((previous) => previous ? {
@@ -311,8 +321,15 @@ export function CatalogPage({
           else setVideoGenreRows(genres.genres);
         }
         if (section === 'music') {
-          const playlists = await apiFetch<{ playlists: UserMusicPlaylist[] }>('/api/user/music-playlists');
+          const [playlists, history] = await Promise.all([
+            apiFetch<{ playlists: UserMusicPlaylist[] }>('/api/user/music-playlists'),
+            apiFetch<{ items: MediaItem[] }>('/api/user/music-history?type=music&limit=60'),
+          ]);
           setMusicPlaylists(playlists.playlists || []);
+          setMusicHistoryItems(history.items || []);
+        } else if (section === 'videos') {
+          const history = await apiFetch<{ items: MediaItem[] }>('/api/user/music-history?type=video&limit=24');
+          setVideoHistoryItems(history.items || []);
         }
       }
     } finally {
@@ -353,10 +370,23 @@ export function CatalogPage({
         setSelectedSeries(null);
       }
     };
+    const refreshPlaybackHistory = () => {
+      if (section === 'music') {
+        void apiFetch<{ items: MediaItem[] }>('/api/user/music-history?type=music&limit=60')
+          .then((result) => setMusicHistoryItems(result.items || []))
+          .catch(() => {});
+      } else if (section === 'videos') {
+        void apiFetch<{ items: MediaItem[] }>('/api/user/music-history?type=video&limit=24')
+          .then((result) => setVideoHistoryItems(result.items || []))
+          .catch(() => {});
+      }
+    };
     window.addEventListener('zy:favorites-changed', refreshFavorites);
+    window.addEventListener('zy:playback-history-changed', refreshPlaybackHistory);
     window.addEventListener('popstate', handleBrowserBack);
     return () => {
       window.removeEventListener('zy:favorites-changed', refreshFavorites);
+      window.removeEventListener('zy:playback-history-changed', refreshPlaybackHistory);
       window.removeEventListener('popstate', handleBrowserBack);
       if (musicGroupHistoryRef.current || seriesDetailHistoryRef.current) {
         musicGroupHistoryRef.current = false;
@@ -790,12 +820,22 @@ export function CatalogPage({
   const selectedPlaylistTracks = selectedPlaylist
     ? selectedPlaylist.items.map((item) => mediaItems.find((media) => media.id === item.id)).filter((item): item is MediaItem => Boolean(item))
     : [];
+  const musicHistoryIds = new Set(musicTracks.map((item) => item.id));
+  const filteredMusicHistory = musicHistoryItems.filter((item) => musicHistoryIds.has(item.id));
   const visibleMusicTracks =
     musicView === 'tracks'
       ? musicTracks
-      : musicView === 'playlists'
-        ? (selectedPlaylist ? selectedPlaylistTracks : [])
-        : selectedMusicAlbumOrFolder?.tracks || [];
+      : musicView === 'history'
+        ? filteredMusicHistory
+        : musicView === 'playlists'
+          ? (selectedPlaylist ? selectedPlaylistTracks : [])
+          : selectedMusicAlbumOrFolder?.tracks || [];
+  const mixMusicTracks = musicView === 'history'
+    ? filteredMusicHistory
+    : musicView === 'playlists' && selectedPlaylist
+      ? selectedPlaylistTracks
+      : musicTracks;
+  const visibleVideoHistory = videoHistoryItems.filter((item) => filteredMedia.some((visible) => visible.id === item.id));
 
   const isEmpty =
     (section === 'movies' && movies.length === 0) ||
@@ -1192,6 +1232,7 @@ export function CatalogPage({
                 { id: 'folders', label: 'Carpetas', icon: Folder },
                 { id: 'tracks', label: 'Canciones', icon: Play },
                 { id: 'playlists', label: 'Mis listas', icon: Music },
+                { id: 'history', label: 'Historial', icon: HistoryIcon },
               ] as const).map((view) => (
                 <button
                   key={view.id}
@@ -1200,6 +1241,7 @@ export function CatalogPage({
                   onClick={() => {
                     if (selectedMusicGroup) closeMusicGroup();
                     else setSelectedMusicGroup(null);
+                    if (view.id !== 'playlists') setSelectedPlaylistId(null);
                     setMusicView(view.id);
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
@@ -1217,10 +1259,13 @@ export function CatalogPage({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {allMusicTracks.length} canciones · {musicAlbumGroups.length} álbumes · {musicFolderGroups.length} carpetas
               </p>
-              <button type="button" disabled={musicTracks.length === 0}
-                onClick={() => onPlayMedia(musicTracks[0].id, buildMediaQueue(musicTracks))}
+              <button type="button" disabled={mixMusicTracks.length === 0}
+                onClick={() => {
+                  const shuffled = shuffleMusicTracks(mixMusicTracks);
+                  if (shuffled.length) onPlayMedia(shuffled[0].id, buildMediaQueue(shuffled));
+                }}
                 className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40">
-                Reproducir mezcla
+                Mezclar selección
               </button>
               <button type="button" disabled={playlistBusy} onClick={() => void createMusicPlaylist()}
                 className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:border-blue-500 dark:border-slate-700 dark:text-slate-200 disabled:opacity-50">
@@ -1288,16 +1333,16 @@ export function CatalogPage({
             </div>
           )}
 
-          {(musicView === 'tracks' || selectedMusicAlbumOrFolder || (musicView === 'playlists' && selectedPlaylist)) && (
+          {(musicView === 'tracks' || musicView === 'history' || selectedMusicAlbumOrFolder || (musicView === 'playlists' && selectedPlaylist)) && (
             <div className="space-y-3">
-              {(selectedMusicAlbumOrFolder || selectedPlaylist) && (
+              {(selectedMusicAlbumOrFolder || selectedPlaylist || musicView === 'history') && (
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
-                      {selectedMusicAlbumOrFolder?.title || selectedPlaylist?.name}
+                      {selectedMusicAlbumOrFolder?.title || selectedPlaylist?.name || 'Reproducidas recientemente'}
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {selectedMusicAlbumOrFolder?.subtitle || ((selectedPlaylist?.items.length ?? 0) + ' canciones en tu lista')}
+                      {selectedMusicAlbumOrFolder?.subtitle || (selectedPlaylist ? (selectedPlaylist.items.length + ' canciones en tu lista') : (filteredMusicHistory.length + ' canciones en tu historial'))}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -1320,6 +1365,11 @@ export function CatalogPage({
                 </div>
               )}
               <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120]">
+                {visibleMusicTracks.length === 0 && (
+                  <p className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                    {musicView === 'history' ? 'Todavía no has reproducido canciones.' : 'No hay canciones en esta selección.'}
+                  </p>
+                )}
                 {visibleMusicTracks.map((track) => {
                   const tags = readAudioMetadata(track);
                   const trackTitle = tags.title || track.file_name.replace(/\.[^.]+$/, '');
@@ -1447,6 +1497,33 @@ export function CatalogPage({
       {/* Music videos only */}
       {section === 'videos' && filteredMedia.some((item) => item.media_type === 'video') && (
         <div className="space-y-4">
+          {visibleVideoHistory.length > 0 && (
+            <section className="space-y-3" aria-label="Videoclips reproducidos recientemente">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Reproducidos recientemente</p>
+                <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{visibleVideoHistory.length} vídeos</span>
+              </div>
+              <div className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {visibleVideoHistory.map((item) => {
+                  const tags = readAudioMetadata(item);
+                  const itemTitle = tags.title || item.file_name.replace(/\.[^.]+$/, '');
+                  const itemArtist = tags.artist || tags.album_artist || 'Artista desconocido';
+                  return (
+                    <button key={item.id} type="button" onClick={() => onPlayMedia(item.id, buildMediaQueue(visibleVideoHistory))}
+                      className="w-52 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white text-left dark:border-slate-800 dark:bg-[#0B1120]">
+                      <div className="aspect-video bg-slate-900">
+                        {item.thumbnail_path ? <img src={buildThumbnailUrl(item.id)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Video className="h-full w-full p-8 text-blue-300" />}
+                      </div>
+                      <div className="p-2.5">
+                        <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">{itemTitle}</p>
+                        <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{itemArtist}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <section className="space-y-3" aria-label="Explorar videoclips por género y formato">
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Explorar videoclips por género</p>

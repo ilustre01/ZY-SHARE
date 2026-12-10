@@ -3,14 +3,14 @@ export const MUSIC_GENRES = [
   'Dancehall', 'Afrobeat', 'R&B', 'Salsa', 'Bachata', 'Merengue',
   'Música electrónica', 'Techno', 'House', 'Jazz', 'Blues', 'Reggae',
   'Música clásica', 'Instrumental', 'Música cristiana', 'Música romántica',
-  'Música latina', 'Otros',
+  'Música latina', 'Otros', 'Sin género',
 ] as const;
 
 export const VIDEO_GENRES = [
   'Reguetón', 'Trap', 'Dembow', 'Reparto', 'Dancehall', 'Afrobeat', 'Hip-Hop',
   'Rap', 'Pop', 'Rock', 'R&B', 'Salsa', 'Bachata', 'Merengue',
   'Música electrónica', 'House', 'Techno', 'Reggae', 'Jazz', 'Música latina',
-  'Música romántica', 'Música cristiana', 'Música instrumental', 'Otros',
+  'Música romántica', 'Música cristiana', 'Música instrumental', 'Otros', 'Sin género',
 ] as const;
 
 export const MUSIC_VIDEO_TYPES = [
