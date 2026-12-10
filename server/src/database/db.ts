@@ -7,6 +7,8 @@ export interface MigrationRecord {
   applied_at: string;
 }
 
+// IPTV/EPG group labels inserted into TVCategories. These are not media-library
+// categories; keep legacy channel groups such as Documentales independent.
 const DEFAULT_CATEGORIES = [
   { name: 'Nacionales', slug: 'nacionales', sort_order: 1 },
   { name: 'Internacionales', slug: 'internacionales', sort_order: 2 },
