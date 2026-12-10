@@ -370,6 +370,11 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
      const videoGenres = await fetch(`${baseUrl}/api/catalog/genres?scope=video`, { headers }).then((r) => r.json());
      const noVideoGenre = videoGenres.genres.find((genre: { name: string }) => genre.name === 'Sin género');
      assert.equal(noVideoGenre.media_count, 1, 'only eligible music videos should be counted under Sin género');
+      const adminGenreCatalog = await fetch(`${baseUrl}/api/admin/music-genres`, { headers }).then((r) => r.json());
+      const adminNoVideoGenre = adminGenreCatalog.genres.find((genre: { scope: string; name: string }) =>
+        genre.scope === 'video' && genre.name === 'Sin género');
+      assert.equal(adminNoVideoGenre.media_count, 1, 'admin counters must include unclassified music videos');
+
 
      for (const id of [musicId, musicVideoId, personalVideo.id]) {
        const progress = await fetch(`${baseUrl}/api/playback/progress`, {

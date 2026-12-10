@@ -109,8 +109,13 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
       loadHomeCatalog(false);
       void loadFavoriteIds();
     };
+    const refreshPlaybackHistory = () => loadHomeCatalog(false);
     window.addEventListener('zy:favorites-changed', refreshFavorites);
-    return () => window.removeEventListener('zy:favorites-changed', refreshFavorites);
+    window.addEventListener('zy:playback-history-changed', refreshPlaybackHistory);
+    return () => {
+      window.removeEventListener('zy:favorites-changed', refreshFavorites);
+      window.removeEventListener('zy:playback-history-changed', refreshPlaybackHistory);
+    };
   }, []);
 
   if (loading) {

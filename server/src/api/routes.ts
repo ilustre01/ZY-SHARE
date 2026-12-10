@@ -1253,10 +1253,18 @@ export function registerApiRoutes(
   app.get('/api/admin/music-genres', { preHandler: requireAdmin }, async () => {
     const genres = db.prepare(
       `SELECT g.id, g.scope, g.name, g.slug, g.image_path, g.sort_order, g.is_custom,
-              (SELECT COUNT(DISTINCT a.media_file_id) FROM MediaGenreAssignments a
-               JOIN MediaFiles m ON m.id = a.media_file_id
-               WHERE a.genre_id = g.id AND m.is_missing = 0
-                 AND (g.scope <> 'video' OR ${musicVideoEligibilitySql('m')})) AS media_count
+              CASE WHEN g.slug = 'sin-genero' THEN
+                (SELECT COUNT(*) FROM MediaFiles unclassified
+                 WHERE unclassified.is_missing = 0
+                   AND unclassified.media_type = CASE WHEN g.scope = 'music' THEN 'music' ELSE 'video' END
+                   AND NOT EXISTS (SELECT 1 FROM MediaGenreAssignments ua WHERE ua.media_file_id = unclassified.id)
+                   AND (g.scope <> 'video' OR ${musicVideoEligibilitySql('unclassified')}))
+              ELSE
+                (SELECT COUNT(DISTINCT a.media_file_id) FROM MediaGenreAssignments a
+                 JOIN MediaFiles m ON m.id = a.media_file_id
+                 WHERE a.genre_id = g.id AND m.is_missing = 0
+                   AND (g.scope <> 'video' OR ${musicVideoEligibilitySql('m')}))
+              END AS media_count
        FROM MusicVideoGenres g ORDER BY g.scope, g.sort_order, g.name`
     ).all();
     const pending = db.prepare(

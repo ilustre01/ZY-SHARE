@@ -835,7 +835,7 @@ export function CatalogPage({
     : musicView === 'playlists' && selectedPlaylist
       ? selectedPlaylistTracks
       : musicTracks;
-  const visibleVideoHistory = videoHistoryItems.filter((item) => filteredMedia.some((visible) => visible.id === item.id));
+  const visibleVideoHistory = videoHistoryItems.filter((item) => musicVideos.some((visible) => visible.id === item.id));
 
   const isEmpty =
     (section === 'movies' && movies.length === 0) ||
