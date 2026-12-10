@@ -67,6 +67,7 @@ export interface ScanProgress {
   filesDiscovered?: number;
   processedFiles?: number;
   pendingFiles?: number;
+  metadataPendingFiles?: number;
   errorFiles?: number;
   skippedFiles?: number;
   progressPercent?: number | null;
@@ -80,6 +81,7 @@ const activeScans = new Map<number, ScanProgress>();
 const scanningLibraries = new Set<number>();
 const probeQueue: Array<{ mediaId: number; filePath: string; mediaType: string }> = [];
 const activeProbeMediaIds = new Set<number>();
+const failedProbeMediaIds = new Set<number>();
 let probeWorkerRunning = false;
 
 export function getActiveScanProgress(libraryId?: number): ScanProgress[] {
@@ -328,7 +330,7 @@ async function scanSourceInternal(
     libraryId: lib.id, libraryName: lib.name, sourceId: source.id, sourceName: source.name,
     status: 'scanning', scannedFiles: 0, addedFiles: 0, updatedFiles: 0, missingFiles: 0,
     foldersFound: 0, foldersScanned: 0, filesDiscovered: 0, processedFiles: 0,
-    pendingFiles: 0, errorFiles: 0, skippedFiles: 0, progressPercent: null,
+    pendingFiles: 0, metadataPendingFiles: 0, errorFiles: 0, skippedFiles: 0, progressPercent: null,
   };
   let rootAvailable = false;
   try { rootAvailable = fs.existsSync(rootDir) && fs.statSync(rootDir).isDirectory(); } catch { rootAvailable = false; }
@@ -380,6 +382,7 @@ async function scanSourceInternal(
   }>;
   const existingByPath = new Map(existingRows.map((r) => [normalizePathKey(r.file_path), r]));
   const seenIds = new Set<number>();
+  const probeMediaIds = new Set<number>();
 
   for (const candidate of mediaCandidates) {
     const fullPath = candidate.filePath;
@@ -504,7 +507,10 @@ async function scanSourceInternal(
 
       if (!existing.thumbnail_path || (mediaType === 'music' && !hasMetadata) ||
           needsMovieGenreProbe || needsSeriesGenreProbe || needsMusicVideoProbe || sidecarIsNewer || seriesArtworkIsNewer) {
-        if (options.queueMetadata !== false) enqueueProbe(db, existing.id, fullPath, mediaType);
+        if (options.queueMetadata !== false) {
+          probeMediaIds.add(existing.id);
+          enqueueProbe(db, existing.id, fullPath, mediaType);
+        }
       }
       continue;
     }
@@ -529,7 +535,10 @@ async function scanSourceInternal(
       seenIdForCurrentFile = existing.id;
       syncCatalogRecord(db, lib.id, existing.id, mediaType, fileName, relativePath, ext, existing.metadata_json);
       progress.updatedFiles += 1;
-      if (options.queueMetadata !== false) enqueueProbe(db, existing.id, fullPath, mediaType);
+      if (options.queueMetadata !== false) {
+        probeMediaIds.add(existing.id);
+        enqueueProbe(db, existing.id, fullPath, mediaType);
+      }
     } else {
       const insertRes = db.prepare(
         'INSERT INTO MediaFiles (library_id, source_id, file_path, file_name, relative_path, media_type, extension, mime_type, size_bytes, subtitles_json, file_mtime_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -539,7 +548,10 @@ async function scanSourceInternal(
       seenIdForCurrentFile = mediaId;
       syncCatalogRecord(db, lib.id, mediaId, mediaType, fileName, relativePath, ext);
       progress.addedFiles += 1;
-      if (options.queueMetadata !== false) enqueueProbe(db, mediaId, fullPath, mediaType);
+      if (options.queueMetadata !== false) {
+        probeMediaIds.add(mediaId);
+        enqueueProbe(db, mediaId, fullPath, mediaType);
+      }
     }
     } catch (error) {
       if (seenIdForCurrentFile !== undefined) seenIds.delete(seenIdForCurrentFile);
@@ -563,6 +575,33 @@ async function scanSourceInternal(
       if ((progress.processedFiles || 0) % 20 === 0 || progress.pendingFiles === 0) {
         onProgress?.({ ...progress });
       }
+    }
+  }
+
+  // Keep the scan open until metadata and thumbnail jobs queued for this source
+  // have finished. Indexing every path is not the same as completing the import.
+  const hasPendingProbeJobs = () => [...probeMediaIds].some((id) =>
+    activeProbeMediaIds.has(id) || probeQueue.some((job) => job.mediaId === id)
+  );
+  while (hasPendingProbeJobs()) {
+    const pending = [...probeMediaIds].filter((id) =>
+      activeProbeMediaIds.has(id) || probeQueue.some((job) => job.mediaId === id)
+    ).length;
+    progress.metadataPendingFiles = pending;
+    progress.pendingFiles = pending;
+    progress.progressPercent = mediaCandidates.length > 0 ? 99 : 0;
+    onProgress?.({ ...progress });
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+  progress.metadataPendingFiles = 0;
+  progress.pendingFiles = 0;
+  const failedProbeIds = [...probeMediaIds].filter((id) => failedProbeMediaIds.has(id));
+  if (failedProbeIds.length > 0) {
+    progress.errorFiles = (progress.errorFiles || 0) + failedProbeIds.length;
+    for (const mediaId of failedProbeIds) {
+      const item = db.prepare('SELECT file_path FROM MediaFiles WHERE id = ?').get(mediaId) as { file_path: string } | undefined;
+      errors.push(String(item?.file_path || ('Media #' + mediaId)) + ': error al leer metadatos o generar miniatura');
+      failedProbeMediaIds.delete(mediaId);
     }
   }
 
@@ -737,6 +776,7 @@ export async function waitForProbeQueue(): Promise<void> {
 
 function enqueueProbe(db: DatabaseSync, mediaId: number, filePath: string, mediaType: string): void {
   if (activeProbeMediaIds.has(mediaId) || probeQueue.some((job) => job.mediaId === mediaId)) return;
+  failedProbeMediaIds.delete(mediaId);
   probeQueue.push({ mediaId, filePath, mediaType });
   if (!probeWorkerRunning) void processProbeQueue(db);
 }
@@ -755,7 +795,8 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
       let duration = 0;
       if (agent === 'local_ffprobe') {
         const info = await probeMediaFile(job.filePath);
-        if (info) {
+        if (!info) throw new Error('FFprobe no pudo leer el archivo');
+        {
           duration = info.durationSec;
           const resolution = info.height >= 2160 ? '4K UHD'
             : info.height >= 1080 ? '1080p'
@@ -900,8 +941,9 @@ async function processProbeQueue(db: DatabaseSync): Promise<void> {
         }
       }
       } catch (error) {
-        // Bad media, a disappearing drive, or an FFmpeg failure must not stop
-        // metadata extraction for every later song/video in the queue.
+        // Keep the file indexed and continue with every later queued item.
+        // The owning scan reports this as a partial result after the queue drains.
+        failedProbeMediaIds.add(job.mediaId);
         console.error('[ZY SHARE] Error procesando metadatos de', job.filePath,
           error instanceof Error ? error.message : String(error));
       } finally {
