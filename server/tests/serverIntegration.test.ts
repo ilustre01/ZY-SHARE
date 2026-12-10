@@ -341,10 +341,50 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     }).then((r) => r.json());
     assert.equal(photoLibrary.scan.addedFiles, 1);
 
+     // The home history is per-user and only includes music and classified music videos.
+     const musicVideoDir = path.join(tempRoot, 'music-video-library');
+     fs.mkdirSync(musicVideoDir, { recursive: true });
+     fs.copyFileSync(sampleMp4, path.join(musicVideoDir, 'Tema.Oficial.mp4'));
+     const musicVideoLibrary = await fetch(`${baseUrl}/api/libraries`, {
+       method: 'POST', headers,
+       body: JSON.stringify({ name: 'Videoclips', category: 'Vídeos musicales', folderPath: musicVideoDir }),
+     }).then((r) => r.json());
+     assert.equal(musicVideoLibrary.scan.addedFiles, 1);
+     const musicVideoCatalog = await fetch(`${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }).then((r) => r.json());
+     assert.equal(musicVideoCatalog.items.length, 1);
+     const musicVideoId = musicVideoCatalog.items[0].id;
+
+     const personalVideoDir = path.join(tempRoot, 'personal-video-library');
+     fs.mkdirSync(personalVideoDir, { recursive: true });
+     fs.copyFileSync(sampleMp4, path.join(personalVideoDir, 'Video.Personal.mp4'));
+     const personalVideoLibrary = await fetch(`${baseUrl}/api/libraries`, {
+       method: 'POST', headers,
+       body: JSON.stringify({ name: 'Vídeos personales', category: 'Vídeos personales', folderPath: personalVideoDir }),
+     }).then((r) => r.json());
+     assert.equal(personalVideoLibrary.scan.addedFiles, 1);
+     const allVideoCatalog = await fetch(`${baseUrl}/api/catalog/media?type=video`, { headers }).then((r) => r.json());
+     const personalVideo = allVideoCatalog.items.find((item: { file_name: string }) => item.file_name === 'Video.Personal.mp4');
+     assert.ok(personalVideo, 'personal video should remain available in the general catalogue');
+     const musicVideoOnlyCatalog = await fetch(`${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }).then((r) => r.json());
+     assert.equal(musicVideoOnlyCatalog.items.length, 1, 'personal videos must stay out of the music-video catalogue');
+
+     for (const id of [musicId, musicVideoId, personalVideo.id]) {
+       const progress = await fetch(`${baseUrl}/api/playback/progress`, {
+         method: 'POST', headers,
+         body: JSON.stringify({ mediaFileId: id, positionSec: 10, durationSec: 90 }),
+       });
+       assert.equal(progress.status, 200);
+     }
     const homeBeforeRescan = await fetch(`${baseUrl}/api/catalog/home`, { headers }).then((r) => r.json());
     assert.ok(homeBeforeRescan.recentCatalogItems.some((item: { item_type: string; title: string }) => item.item_type === 'movie' && item.title === 'Prueba Local'));
     assert.ok(homeBeforeRescan.recentCatalogItems.some((item: { item_type: string; title: string }) => item.item_type === 'series' && item.title === 'Show Prueba'));
     assert.equal(homeBeforeRescan.recentCatalogItems.filter((item: { item_type: string }) => item.item_type === 'series').length, 1);
+     assert.deepEqual(
+       homeBeforeRescan.recentlyPlayedMusicVideos.map((item: { media_type: string }) => item.media_type).sort(),
+       ['music', 'video'],
+       'history must expose played music and music videos but never unrelated personal videos',
+     );
+     assert.ok(homeBeforeRescan.recentlyPlayedMusicVideos.every((item: { id: number }) => item.id !== personalVideo.id));
     for (const section of ['recentlyAdded', 'mostPlayed', 'recommendations'] as const) {
       assert.ok(homeBeforeRescan[section].every((item: { media_type: string }) => item.media_type !== 'photo'),
         `${section} must exclude photo files`);
