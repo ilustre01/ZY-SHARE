@@ -109,6 +109,12 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       assert.equal(rejected.status, 400, category + ' must no longer be accepted for new libraries');
     }
 
+    const malformedCategory = await fetch(`${baseUrl}/api/libraries`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ name: 'Categoría incorrecta', category: 123, folderPath: mediaDir }),
+    });
+    assert.equal(malformedCategory.status, 400, 'non-string category values must be rejected safely');
+
     // Legacy category rows are seeded directly to emulate an installation
     // upgraded from an older release. Their labels, paths and sources remain
     // unchanged until an administrator explicitly selects a supported type.
@@ -548,6 +554,24 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     ).then((r) => r.json());
     assert.ok(personalVideoInMusicCatalog.items.some((item: { id: number }) => item.id === personalVideo.id),
       'changing a personal library to music videos must include its unclassified video records');
+
+    const preservedLegacyDb = initDatabase(dbPath);
+    try {
+      const preservedLibrary = preservedLegacyDb.prepare(
+        'SELECT category, folder_path FROM Libraries WHERE id = ?'
+      ).get(personalVideoLibraryId) as { category: string; folder_path: string };
+      const preservedMedia = preservedLegacyDb.prepare(
+        'SELECT id, file_path FROM MediaFiles WHERE id = ?'
+      ).get(personalVideo.id) as { id: number; file_path: string } | undefined;
+      assert.equal(preservedLibrary.category, 'Vídeos musicales');
+      assert.equal(preservedLibrary.folder_path, personalVideoDir,
+        'manual reclassification must not rewrite the original library path');
+      assert.equal(preservedMedia?.id, personalVideo.id,
+        'manual reclassification must preserve the original media record and ID');
+      assert.equal(preservedMedia?.file_path, path.join(personalVideoDir, 'Video.Personal.mp4'));
+    } finally {
+      preservedLegacyDb.close();
+    }
 
     for (const category of retiredLibraryCategories) {
       const rejectedUpdate = await fetch(
