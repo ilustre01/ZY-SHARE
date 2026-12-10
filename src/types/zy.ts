@@ -46,7 +46,7 @@ export interface LibrarySourceRecord {
 export interface LibraryRecord {
   id: number;
   name: string;
-  category: string;
+  category: string; // Keep legacy database labels readable; new writes use the shared four-category list.
   folder_path: string;
   auto_scan: number;
   last_scan_at: string | null;
