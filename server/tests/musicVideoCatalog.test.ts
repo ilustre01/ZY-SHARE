@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { MUSIC_GENRES, VIDEO_GENRES } from '../../shared/musicVideoGenres.ts';
 import {
   classifyGenreNames,
   extractMusicVideoIdentity,
@@ -10,7 +11,7 @@ import {
   syncMusicVideoMetadata,
 } from '../src/libraries/musicVideoCatalog.ts';
 
-function createCatalogDb(): DatabaseSync {
+function createCatalogDb(applyUnifiedGenreMigration = true): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE Users (id INTEGER PRIMARY KEY)');
   db.exec('CREATE TABLE Libraries (id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT \'Otros\')');
@@ -20,8 +21,50 @@ function createCatalogDb(): DatabaseSync {
   db.exec(migration);
   const typeOverrideMigration = readFileSync(new URL('../migrations/010_music_video_type_overrides.sql', import.meta.url), 'utf8');
   db.exec(typeOverrideMigration);
+  if (applyUnifiedGenreMigration) {
+    const unifiedGenreMigration = readFileSync(new URL('../migrations/011_unified_music_video_genres.sql', import.meta.url), 'utf8');
+    db.exec(unifiedGenreMigration);
+  }
   return db;
 }
+
+test('music and music-video sections share the same built-in genre taxonomy', () => {
+  assert.deepEqual(VIDEO_GENRES, MUSIC_GENRES);
+  const db = createCatalogDb();
+  try {
+    const music = db.prepare(
+      "SELECT name FROM MusicVideoGenres WHERE scope = 'music' AND is_custom = 0 ORDER BY sort_order, name"
+    ).all() as Array<{ name: string }>;
+    const videos = db.prepare(
+      "SELECT name FROM MusicVideoGenres WHERE scope = 'video' AND is_custom = 0 ORDER BY sort_order, name"
+    ).all() as Array<{ name: string }>;
+    assert.deepEqual(videos.map((row) => row.name), music.map((row) => row.name));
+  } finally {
+    db.close();
+  }
+});
+
+test('genre unification preserves existing media assignments and genre IDs', () => {
+  const db = createCatalogDb(false);
+  try {
+    const existing = db.prepare(
+      "SELECT id FROM MusicVideoGenres WHERE scope = 'music' AND name = 'Instrumental'"
+    ).get() as { id: number };
+    db.prepare("INSERT INTO MediaFiles (id, media_type) VALUES (77, 'music')").run();
+    db.prepare("INSERT INTO MediaGenreAssignments (media_file_id, genre_id, source) VALUES (77, ?, 'manual')")
+      .run(existing.id);
+
+    const migration = readFileSync(new URL('../migrations/011_unified_music_video_genres.sql', import.meta.url), 'utf8');
+    db.exec(migration);
+
+    const assignment = db.prepare(
+      'SELECT a.genre_id, a.source, g.name FROM MediaGenreAssignments a JOIN MusicVideoGenres g ON g.id = a.genre_id WHERE a.media_file_id = 77'
+    ).get() as { genre_id: number; source: string; name: string };
+    assert.deepEqual(assignment, { genre_id: existing.id, source: 'manual', name: 'Música instrumental' });
+  } finally {
+    db.close();
+  }
+});
 
 test('genre tags classify only known genres and understand common aliases', () => {
   assert.deepEqual(
