@@ -500,6 +500,28 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       2
     );
 
+    // Administrators can intentionally reclassify an existing personal-video
+    // library as music videos without deleting or reimporting its media rows.
+    const hideMusicVideoLibrary = await fetch(`${baseUrl}/api/libraries/${musicVideoLibrary.library.id}`, {
+      method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos personales' }),
+    });
+    assert.equal(hideMusicVideoLibrary.status, 200);
+    const musicVideosWhilePersonal = await fetch(
+      `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
+    ).then((r) => r.json());
+    assert.ok(!musicVideosWhilePersonal.items.some((item: { id: number }) => item.id === musicVideoId),
+      'videos in a personal library must remain outside the music-video section');
+
+    const restoreMusicVideoLibrary = await fetch(`${baseUrl}/api/libraries/${musicVideoLibrary.library.id}`, {
+      method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos musicales' }),
+    });
+    assert.equal(restoreMusicVideoLibrary.status, 200);
+    const restoredMusicVideos = await fetch(
+      `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
+    ).then((r) => r.json());
+    assert.ok(restoredMusicVideos.items.some((item: { id: number }) => item.id === musicVideoId),
+      'changing the library category must reveal its existing videoclip records without reimporting them');
+
     // One damaged/legacy table must not turn the entire Home endpoint into a
     // 500. The healthy catalog sections must continue to be returned and the
     // server log must identify the sections that could not be queried.
