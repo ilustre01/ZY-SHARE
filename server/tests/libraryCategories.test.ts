@@ -33,8 +33,9 @@ test('all five retired category labels are rejected by create and update validat
   }
 });
 
-test('category validation trims whitespace but does not silently translate another label', () => {
-  assert.equal(isLibraryCategory('  Música  '), true);
+test('category validation requires exact canonical labels and does not translate another label', () => {
+  assert.equal(isLibraryCategory('Música'), true);
+  assert.equal(isLibraryCategory('  Música  '), false);
   assert.equal(isLibraryCategory('Peliculas'), false);
   assert.equal(isLibraryCategory('Documental'), false);
 });
