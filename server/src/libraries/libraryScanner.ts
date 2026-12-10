@@ -15,6 +15,7 @@ import { inferMovieGenres } from './genreClassifier.ts';
 import { inferSeriesGenres } from './seriesGenreClassifier.ts';
 import { syncMusicVideoMetadata } from './musicVideoCatalog.ts';
 import { normalizeSubtitleLanguageCode } from '../../../shared/subtitleLanguages.ts';
+import { LIBRARY_CATEGORIES } from '../../../shared/libraryCategories.ts';
 
 const VIDEO_EXTS = new Set([
   '.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts', '.mts',
@@ -107,20 +108,35 @@ export function getMimeTypeForExt(ext: string): string {
   return MIME_MAP[ext.toLowerCase()] || 'application/octet-stream';
 }
 
+function normalizeLibraryCategoryKey(value: string): string {
+  return value.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLocaleLowerCase();
+}
+
 export function inferMediaType(libraryCategory: string, ext: string): string | null {
   const lower = ext.toLowerCase();
-  const category = libraryCategory.trim().toLowerCase();
+  const categoryKey = normalizeLibraryCategoryKey(libraryCategory);
+  const canonicalCategory = LIBRARY_CATEGORIES.find(
+    (category) => normalizeLibraryCategoryKey(category) === categoryKey
+  );
+
   if (PHOTO_EXTS.has(lower)) {
-    // Artwork files inside movie, series and music folders are sidecar assets,
-    // not independent catalogue entries. Only photo libraries index them.
-    if (category.includes('fotograf') || category.includes('foto') ||
-        category.includes('photo') || category.includes('image')) return 'photo';
+    // Artwork files inside the four current library types are sidecar assets,
+    // not independent catalogue entries. Existing photo libraries remain
+    // readable through this compatibility path; no new photo libraries can
+    // be created by the administration API.
+    if (categoryKey.includes('fotograf') || categoryKey.includes('foto') ||
+        categoryKey.includes('photo') || categoryKey.includes('image')) return 'photo';
     return null;
   }
+
   if (AUDIO_EXTS.has(lower)) return 'music';
+
   if (VIDEO_EXTS.has(lower)) {
-    if (category === 'series' || category === 'anime') return 'episode';
-    if (category === 'películas' || category === 'peliculas' || category === 'documentales') return 'movie';
+    // Canonical categories are shared by the UI and API. Keep the retired
+    // labels as read-only compatibility values so their existing sources
+    // continue to scan until an administrator manually reclassifies them.
+    if (canonicalCategory === 'Series' || categoryKey === 'anime') return 'episode';
+    if (canonicalCategory === 'Películas' || categoryKey === 'documentales') return 'movie';
     return 'video';
   }
   return null;
