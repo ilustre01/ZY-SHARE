@@ -1416,11 +1416,18 @@ export function registerApiRoutes(
 
 
   app.get('/api/admin/music-video-candidates', { preHandler: requireAdmin }, async (req) => {
-    const query = req.query as { kind?: string; q?: string };
+    const query = req.query as { kind?: string; q?: string; eligibleOnly?: string };
     const kind = query.kind === 'video' ? 'video' : 'music';
     const search = String(query.q || '').trim().toLocaleLowerCase().slice(0, 120);
     const where = ['m.media_type = ?', 'm.is_missing = 0'];
     const params: Array<string | number> = [kind];
+    // The admin link editor may search every video file, but the pending
+    // classification queue must contain only videos already identified as
+    // music videos. This keeps personal videos, tutorials, movies and series
+    // out of the music taxonomy without preventing deliberate manual pairing.
+    if (kind === 'video' && query.eligibleOnly === '1') {
+      where.push(musicVideoEligibilitySql('m'));
+    }
     if (search) {
       where.push("(LOWER(m.file_name) LIKE ? OR LOWER(COALESCE(m.metadata_json,'')) LIKE ?)");
       const like = '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
