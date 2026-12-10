@@ -175,7 +175,24 @@ export default function App() {
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+    const handleMessage = (event: MessageEvent<string>) => {
+      try {
+        const message = JSON.parse(event.data) as {
+          event?: string;
+          payload?: Record<string, unknown>;
+          ts?: number;
+        };
+        if (message.event !== 'scan_progress' || !message.payload) return;
+        window.dispatchEvent(new CustomEvent('zy:library-scan-progress', {
+          detail: { ...message.payload, timestamp: message.ts || Date.now() },
+        }));
+      } catch {
+        // Ignore malformed or unrelated WebSocket messages without interrupting playback.
+      }
+    };
+    ws.addEventListener('message', handleMessage);
     return () => {
+      ws.removeEventListener('message', handleMessage);
       ws.close();
     };
   }, [user?.id]);
