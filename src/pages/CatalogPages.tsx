@@ -578,12 +578,12 @@ export function CatalogPage({
     movies: {
       title: 'Películas',
       emptyTitle: 'No hay películas registradas todavía',
-      emptyHint: 'Agrega una biblioteca con categoría Películas o Documentales y escanea tu carpeta local.',
+      emptyHint: 'Agrega una biblioteca con categoría Películas y escanea tu carpeta local. Los documentales se organizan mediante los géneros de Películas.',
     },
     series: {
       title: 'Series y Episodios',
       emptyTitle: 'No hay series registradas todavía',
-      emptyHint: 'Agrega una biblioteca con categoría Series o Anime con archivos nombrados como S01E01.',
+      emptyHint: 'Agrega una biblioteca con categoría Series con archivos nombrados como S01E01. Las bibliotecas antiguas de Anime se conservan y siguen siendo compatibles.',
     },
     music: {
       title: 'Música',
@@ -593,7 +593,7 @@ export function CatalogPage({
     photos: {
       title: 'Fotografías',
       emptyTitle: 'No hay fotografías todavía',
-      emptyHint: 'Agrega una biblioteca de Fotografías para explorar tus álbumes locales.',
+      emptyHint: 'Las bibliotecas antiguas de Fotografías se conservan y siguen siendo compatibles. Para nuevas bibliotecas utiliza las cuatro categorías disponibles.',
     },
     videos: {
       title: 'Vídeos musicales',
