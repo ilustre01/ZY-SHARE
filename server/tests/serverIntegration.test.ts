@@ -97,6 +97,37 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       'Content-Type': 'application/json',
     };
 
+    // New libraries may only use the four canonical categories.
+    const retiredLibraryCategories = [
+      'Anime', 'Documentales', 'Vídeos personales', 'Fotografías', 'Otras bibliotecas',
+    ];
+    for (const category of retiredLibraryCategories) {
+      const rejected = await fetch(`${baseUrl}/api/libraries`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ name: 'Categoría retirada ' + category, category, folderPath: mediaDir }),
+      });
+      assert.equal(rejected.status, 400, category + ' must no longer be accepted for new libraries');
+    }
+
+    // Legacy category rows are seeded directly to emulate an installation
+    // upgraded from an older release. Their labels, paths and sources remain
+    // unchanged until an administrator explicitly selects a supported type.
+    const createLegacyLibrary = (name: string, category: string, folderPath: string): number => {
+      const legacyDb = initDatabase(dbPath);
+      try {
+        const created = legacyDb.prepare(
+          'INSERT INTO Libraries (name, category, folder_path) VALUES (?, ?, ?)'
+        ).run(name, category, folderPath);
+        const libraryId = Number(created.lastInsertRowid);
+        legacyDb.prepare(
+          'INSERT INTO MediaSources (library_id, name, folder_path) VALUES (?, ?, ?)'
+        ).run(libraryId, path.basename(folderPath) || name, folderPath);
+        return libraryId;
+      } finally {
+        legacyDb.close();
+      }
+    };
+
     // 4. Create library and scan real MP4 + SRT
     const libRes = await fetch(`${baseUrl}/api/libraries`, {
       method: 'POST',
@@ -336,12 +367,14 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       '-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=0.1',
       '-frames:v', '1', samplePhoto,
     ]);
-    const photoLibrary = await fetch(`${baseUrl}/api/libraries`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ name: 'Fotos de prueba', category: 'Fotografías', folderPath: photosDir }),
-    }).then((r) => r.json());
-    assert.equal(photoLibrary.scan.addedFiles, 1);
+    const photoLibraryId = createLegacyLibrary('Fotos de prueba', 'Fotografías', photosDir);
+    const photoScanResponse = await fetch(`${baseUrl}/api/libraries/${photoLibraryId}/scan`, {
+      method: 'POST', headers,
+    });
+    assert.equal(photoScanResponse.status, 200);
+    const photoScan = await photoScanResponse.json() as { scan: { addedFiles: number } };
+    assert.equal(photoScan.scan.addedFiles, 1,
+      'existing photo libraries must keep scanning after photo libraries are removed from the selector');
 
      // The home history is per-user and only includes music and classified music videos.
      const musicVideoDir = path.join(tempRoot, 'music-video-library');
@@ -359,11 +392,14 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
      const personalVideoDir = path.join(tempRoot, 'personal-video-library');
      fs.mkdirSync(personalVideoDir, { recursive: true });
      fs.copyFileSync(sampleMp4, path.join(personalVideoDir, 'Video.Personal.mp4'));
-     const personalVideoLibrary = await fetch(`${baseUrl}/api/libraries`, {
+     const personalVideoLibraryId = createLegacyLibrary('Vídeos personales', 'Vídeos personales', personalVideoDir);
+     const personalVideoScanResponse = await fetch(`${baseUrl}/api/libraries/${personalVideoLibraryId}/scan`, {
        method: 'POST', headers,
-       body: JSON.stringify({ name: 'Vídeos personales', category: 'Vídeos personales', folderPath: personalVideoDir }),
-     }).then((r) => r.json());
-     assert.equal(personalVideoLibrary.scan.addedFiles, 1);
+     });
+     assert.equal(personalVideoScanResponse.status, 200);
+     const personalVideoScan = await personalVideoScanResponse.json() as { scan: { addedFiles: number } };
+     assert.equal(personalVideoScan.scan.addedFiles, 1,
+       'existing personal-video libraries must continue scanning in compatibility mode');
      const allVideoCatalog = await fetch(`${baseUrl}/api/catalog/media?type=video`, { headers }).then((r) => r.json());
      const personalVideo = allVideoCatalog.items.find((item: { file_name: string }) => item.file_name === 'Video.Personal.mp4');
      assert.ok(personalVideo, 'personal video should remain available in the general catalogue');
@@ -503,7 +539,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     // Administrators can intentionally reclassify an existing personal-video
     // library as music videos without deleting or reimporting its media rows.
     const classifyPersonalLibraryAsMusicVideo = await fetch(
-      `${baseUrl}/api/libraries/${personalVideoLibrary.library.id}`,
+      `${baseUrl}/api/libraries/${personalVideoLibraryId}`,
       { method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos musicales' }) },
     );
     assert.equal(classifyPersonalLibraryAsMusicVideo.status, 200);
@@ -513,16 +549,25 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.ok(personalVideoInMusicCatalog.items.some((item: { id: number }) => item.id === personalVideo.id),
       'changing a personal library to music videos must include its unclassified video records');
 
-    const restorePersonalLibrary = await fetch(
-      `${baseUrl}/api/libraries/${personalVideoLibrary.library.id}`,
+    const rejectLegacyCategoryUpdate = await fetch(
+      `${baseUrl}/api/libraries/${personalVideoLibraryId}`,
       { method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos personales' }) },
     );
-    assert.equal(restorePersonalLibrary.status, 200);
+    assert.equal(rejectLegacyCategoryUpdate.status, 400,
+      'the API must not reintroduce a retired category during manual reclassification');
+
+    const compatibilityDb = initDatabase(dbPath);
+    try {
+      compatibilityDb.prepare('UPDATE Libraries SET category = ? WHERE id = ?')
+        .run('Vídeos personales', personalVideoLibraryId);
+    } finally {
+      compatibilityDb.close();
+    }
     const personalVideoRestoredToPersonal = await fetch(
       `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
     ).then((r) => r.json());
     assert.ok(!personalVideoRestoredToPersonal.items.some((item: { id: number }) => item.id === personalVideo.id),
-      'returning the library to personal videos must exclude the unclassified personal video');
+      'an untouched legacy personal-video library remains outside the music-video catalogue');
 
     // One damaged/legacy table must not turn the entire Home endpoint into a
     // 500. The healthy catalog sections must continue to be returned and the
