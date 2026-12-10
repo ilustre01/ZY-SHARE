@@ -43,7 +43,24 @@ jobs:
 
       - name: Build debug APK
         working-directory: android
-        run: gradle --no-daemon clean assembleDebug
+        shell: bash
+        run: |
+          # Maven Central can return transient HTTP 429 responses in shared CI.
+          # Use the configured Google Cloud mirror first and retry the build
+          # with Gradle's dependency cache before failing the workflow.
+          for attempt in 1 2 3; do
+            echo "Building ZY SHARE APK (attempt $attempt of 3)..."
+            if gradle --no-daemon clean assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((15 * attempt))
+              echo "Gradle failed; retrying in $delay seconds..."
+              sleep "$delay"
+            fi
+          done
+          echo "Android APK build failed after 3 attempts."
+          exit 1
 
       - name: Verify APK
         run: |
