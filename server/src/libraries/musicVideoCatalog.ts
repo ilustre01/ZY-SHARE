@@ -30,7 +30,7 @@ const ID3_GENRE_INDEX: Record<string, string> = {
   '18': 'Techno',
   '31': 'Música electrónica',
   '32': 'Música clásica',
-  '33': 'Instrumental',
+  '33': 'Música instrumental',
   '35': 'House',
   '38': 'Música cristiana',
   '52': 'Música electrónica',
