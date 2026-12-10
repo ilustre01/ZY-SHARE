@@ -208,7 +208,7 @@ export function MusicGenreAdminPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">Géneros musicales y videoclips</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Administra la taxonomía, las portadas y las categorías de cada biblioteca.</p>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Administra los géneros de Música y Vídeos musicales, sus portadas y las asignaciones a cada archivo multimedia.</p>
         </div>
         <button type="button" onClick={() => void load()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold dark:border-slate-700">
           <RefreshCw className="h-3.5 w-3.5" /> Actualizar
