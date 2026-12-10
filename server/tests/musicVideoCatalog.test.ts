@@ -75,7 +75,7 @@ test('genre tags classify only known genres and understand common aliases', () =
   );
   assert.deepEqual(classifyGenreNames('unknown-new-style', ['Pop', 'Rock']), []);
   assert.deepEqual(classifyGenreNames('(17);(14);(32)', ['Rock', 'R&B', 'Música clásica']), ['Rock', 'R&B', 'Música clásica']);
-  assert.deepEqual(classifyGenreNames('(31);(33);(35);(52)', ['Música electrónica', 'Instrumental', 'House']), ['Música electrónica', 'Instrumental', 'House']);
+  assert.deepEqual(classifyGenreNames('(31);(33);(35);(52)', ['Música electrónica', 'Música instrumental', 'House']), ['Música electrónica', 'Música instrumental', 'House']);
 });
 
 test('audio/video tags are read as title, artist, album and year', () => {
