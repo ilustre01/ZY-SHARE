@@ -13,6 +13,7 @@ interface HomeCatalogResponse {
     year: number | null;
     added_at: string;
   }>;
+  recentlyPlayedMusicVideos: MediaItem[];
   continueWatching: Array<{
     position_sec: number;
     duration_sec: number;
@@ -135,6 +136,7 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
 
   const hasMedia =
     (data?.recentCatalogItems.length || 0) > 0 || (data?.recentlyAdded.length || 0) > 0 || (data?.continueWatching.length || 0) > 0 ||
+    (data?.recentlyPlayedMusicVideos.length || 0) > 0 ||
     (data?.recommendations.length || 0) > 0 || (data?.mostPlayed.length || 0) > 0;
   const recentByCategory = new Map<string, MediaItem[]>();
   for (const item of data?.recentlyAdded || []) {
@@ -265,6 +267,16 @@ export function HomePage({ isAdmin, onPlayMedia, onNavigate }: HomePageProps) {
             )}
           </div>
         </section>
+      )}
+
+      {data && data.recentlyPlayedMusicVideos.length > 0 && (
+        <MediaRowSection
+          title="Reproducido recientemente · Música y videoclips"
+          items={data.recentlyPlayedMusicVideos}
+          onPlayMedia={onPlayMedia}
+          favoriteMediaIds={favoriteMediaIds}
+          onToggleFavorite={toggleMediaFavorite}
+        />
       )}
 
       {/* Continue Watching */}
@@ -532,10 +544,13 @@ function MediaRowSection({
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         {items.map((item) => {
           const mediaId = item.media_file_id || item.id;
+          let tags: Record<string, string> = {};
+          try { tags = JSON.parse(item.metadata_json || '{}') as Record<string, string>; } catch { /* filename fallback */ }
           const displayTitle = item.movie_title ||
             (item.series_title
               ? item.series_title + ' · T' + item.season_number + 'E' + item.episode_number
-              : item.file_name);
+              : tags.title || item.file_name);
+          const displayArtist = tags.artist || tags.album_artist || '';
           const isFavorite = favoriteMediaIds.has(mediaId);
 
           return (
@@ -578,6 +593,7 @@ function MediaRowSection({
                           : item.media_type === 'photo'
                             ? 'Fotografía'
                             : 'Vídeo'}
+                    {displayArtist ? ' · ' + displayArtist : ''}
                     {item.duration_sec > 0 ? ' · ' + formatDuration(item.duration_sec) : ''}
                   </p>
                 </div>
