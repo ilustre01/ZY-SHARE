@@ -1511,12 +1511,16 @@ export function CatalogPage({
             </div>
           ) : (
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {musicVideos.map((vid) => (
+          {musicVideos.map((vid) => {
+              const tags = readAudioMetadata(vid);
+              const videoTitle = tags.title || vid.file_name.replace(/\.[^.]+$/, '');
+              const videoArtist = tags.artist || tags.album_artist || tags.albumartist || '';
+              return (
             <article key={vid.id} className="group overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
               <button type="button" onClick={() => onPlayMedia(vid.id, buildMediaQueue(filteredMedia))} className="block w-full text-left">
                 <div className="aspect-video bg-slate-900 flex items-center justify-center relative overflow-hidden">
                   {vid.thumbnail_path ? (
-                    <img src={buildThumbnailUrl(vid.id)} alt={vid.file_name} loading="lazy" decoding="async"
+                    <img src={buildThumbnailUrl(vid.id)} alt={videoTitle} loading="lazy" decoding="async"
                       referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                   ) : (
                     <Video className="w-8 h-8 text-blue-400/70" />
@@ -1527,12 +1531,13 @@ export function CatalogPage({
                 </div>
               </button>
               <div className="p-3 flex items-center justify-between gap-2">
-                {isAdmin && <input type="checkbox" aria-label={'Seleccionar ' + vid.file_name}
+                {isAdmin && <input type="checkbox" aria-label={'Seleccionar ' + videoTitle}
                   checked={selectedMediaIds.includes(vid.id)}
                   onChange={(event) => setSelectedMediaIds((previous) => event.target.checked ? [...previous, vid.id] : previous.filter((id) => id !== vid.id))}
                   className="h-4 w-4 shrink-0 accent-blue-600" />}
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{vid.file_name}</p>
+                  <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{videoTitle}</p>
+                   {videoArtist && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{videoArtist}</p>}
                   <p className="mt-1 truncate text-[10px] text-violet-600 dark:text-violet-300">
                     {vid.music_video_type || (isAdmin ? 'Pendiente de tipo musical' : '')}
                     {parseMusicVideoGenres(vid.genres_json).length ? ' · ' + parseMusicVideoGenres(vid.genres_json).join(', ') : ''}
@@ -1561,7 +1566,8 @@ export function CatalogPage({
                 </button>
               </div>
             </article>
-          ))}
+              );
+            })}
           </div>
           )}
         </div>
