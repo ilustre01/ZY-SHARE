@@ -890,7 +890,7 @@ export function AdminConsolePage({
                     </p>
                     {!isLibraryCategory(lib.category) && (
                       <p role="status" className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                        Categoría antigua «{lib.category}»: esta biblioteca se conserva sin cambios. Selecciona una de las cuatro categorías para reclasificarla manualmente.
+                        Categoría anterior «{lib.category}»: se conserva sin cambios y mantiene su compatibilidad. Revisa su contenido antes de elegir manualmente una de las cuatro categorías; no se hará ninguna conversión automática.
                       </p>
                     )}
                   </div>
