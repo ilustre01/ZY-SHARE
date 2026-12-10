@@ -198,8 +198,32 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(1, dp(heightDp))
     }
 
-    private fun showConnectionScreen() {
+    /**
+     * Stops and releases the current WebView before replacing its screen.
+     * This prevents hidden pages from continuing playback/network work and
+     * ensures the native keep-screen-on flag is always cleared.
+     */
+    private fun disposeCurrentWebView() {
+        if (fullscreenCustomView != null) {
+            leaveFullscreenCustomView(notifyWebView = true)
+        }
+        setVideoPlaybackActive(false)
+
+        val current = webView
         webView = null
+        serverOrigin = null
+        serverContainer = null
+
+        if (current != null) {
+            current.stopLoading()
+            current.removeJavascriptInterface("ZYPlaybackBridge")
+            (current.parent as? ViewGroup)?.removeView(current)
+            current.destroy()
+        }
+    }
+
+    private fun showConnectionScreen() {
+        disposeCurrentWebView()
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
@@ -677,6 +701,7 @@ class MainActivity : Activity() {
     }
 
     private fun openServer(base: String) {
+        disposeCurrentWebView()
         setVideoPlaybackActive(false)
         serverOrigin = originKey(base)
         val container = FrameLayout(this).apply { setBackgroundColor(COLOR_BACKGROUND) }
@@ -799,15 +824,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (fullscreenCustomView != null) {
-            leaveFullscreenCustomView(notifyWebView = true)
-        }
-        setVideoPlaybackActive(false)
-        webView?.removeJavascriptInterface("ZYPlaybackBridge")
-        serverOrigin = null
-        serverContainer = null
+        disposeCurrentWebView()
         mainHandler.removeCallbacksAndMessages(null)
-        webView?.destroy()
         executor.shutdownNow()
         super.onDestroy()
     }
