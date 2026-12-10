@@ -1594,7 +1594,7 @@ export function CatalogPage({
               const videoArtist = tags.artist || tags.album_artist || tags.albumartist || '';
               return (
             <article key={vid.id} className="group overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] hover:border-blue-500/50 transition-colors">
-              <button type="button" onClick={() => onPlayMedia(vid.id, buildMediaQueue(filteredMedia))} className="block w-full text-left">
+              <button type="button" onClick={() => onPlayMedia(vid.id, buildMediaQueue(musicVideos))} className="block w-full text-left">
                 <div className="aspect-video bg-slate-900 flex items-center justify-center relative overflow-hidden">
                   {vid.thumbnail_path ? (
                     <img src={buildThumbnailUrl(vid.id)} alt={videoTitle} loading="lazy" decoding="async"
