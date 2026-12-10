@@ -737,6 +737,7 @@ export function registerApiRoutes(
     if (allowedIds.length === 0) {
       return {
         continueWatching: [],
+        recentlyPlayedMusicVideos: [],
         recentlyAdded: [],
         recentCatalogItems: [],
         mostPlayed: [],
@@ -763,6 +764,37 @@ export function registerApiRoutes(
          WHERE h.user_id = ? AND h.completed = 0 AND h.position_sec > 0 AND m.is_missing = 0 AND m.media_type <> 'photo' AND m.library_id IN (${placeholders})
          ORDER BY h.last_played_at DESC
          LIMIT 12`
+      )
+      .all(user.id, ...allowedIds);
+
+    const recentlyPlayedMusicVideos = db
+      .prepare(
+        `SELECT m.id, m.id AS media_file_id, m.library_id, m.file_name, m.media_type,
+                m.duration_sec, m.thumbnail_path, m.metadata_json, m.music_video_type,
+                m.extension, m.created_at, m.play_count, h.last_played_at
+         FROM PlaybackHistory h
+         JOIN MediaFiles m ON m.id = h.media_file_id
+         JOIN Libraries l ON l.id = m.library_id
+         WHERE h.user_id = ? AND m.is_missing = 0
+           AND m.media_type IN ('music', 'video')
+           AND m.library_id IN (${placeholders})
+           AND (
+             m.media_type = 'music'
+             OR LOWER(l.category) LIKE '%music video%'
+             OR LOWER(l.category) LIKE '%videoclip%'
+             OR LOWER(l.category) LIKE '%videos musicales%'
+             OR LOWER(l.category) LIKE '%vídeos musicales%'
+             OR COALESCE(m.music_video_type, '') <> ''
+             OR EXISTS (
+               SELECT 1 FROM MediaGenreAssignments ga
+               JOIN MusicVideoGenres gg ON gg.id = ga.genre_id
+               WHERE ga.media_file_id = m.id AND gg.scope = 'video'
+             )
+             OR EXISTS (SELECT 1 FROM MediaGenreOverrides mo WHERE mo.media_file_id = m.id)
+             OR EXISTS (SELECT 1 FROM MusicVideoLinks ml WHERE ml.video_media_id = m.id)
+           )
+         ORDER BY h.last_played_at DESC, m.id DESC
+         LIMIT 16`
       )
       .all(user.id, ...allowedIds);
 
@@ -893,7 +925,7 @@ export function registerApiRoutes(
        LIMIT 25`
     ).all(...allowedIds, ...allowedIds);
 
-    return { continueWatching, recentlyAdded, recentCatalogItems, mostPlayed, favorites, myList, recommendations };
+    return { continueWatching, recentlyPlayedMusicVideos, recentlyAdded, recentCatalogItems, mostPlayed, favorites, myList, recommendations };
   });
 
   app.get('/api/catalog/movies', { preHandler: requireAuth }, async (req) => {
