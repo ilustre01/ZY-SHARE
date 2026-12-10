@@ -37,13 +37,6 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
   ]);
   fs.writeFileSync(sampleSrt, '1\n00:00:00,100 --> 00:00:01,500\nSubtitulo de prueba\n', 'utf8');
 
-  // A dedicated fixture carries a music-video type tag; personal-video
-  // fixtures deliberately do not, so catalogue separation is tested reliably.
-  const sampleMusicVideo = path.join(tempRoot, 'Tema.Video.Oficial.mp4');
-  execFileSync('ffmpeg', [
-    '-y', '-i', sampleMp4, '-c', 'copy',
-    '-metadata', 'music_video_type=Visualizers', sampleMusicVideo,
-  ]);
 
   const sampleAss = path.join(mediaDir, 'Prueba.Local.2026.en.ass');
   fs.writeFileSync(sampleAss, [
@@ -352,7 +345,7 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
      // The home history is per-user and only includes music and classified music videos.
      const musicVideoDir = path.join(tempRoot, 'music-video-library');
      fs.mkdirSync(musicVideoDir, { recursive: true });
-     fs.copyFileSync(sampleMusicVideo, path.join(musicVideoDir, 'Tema.Oficial.mp4'));
+     fs.copyFileSync(sampleMp4, path.join(musicVideoDir, 'Tema.Oficial.mp4'));
      const musicVideoLibrary = await fetch(`${baseUrl}/api/libraries`, {
        method: 'POST', headers,
        body: JSON.stringify({ name: 'Videoclips', category: 'Vídeos musicales', folderPath: musicVideoDir }),
@@ -401,6 +394,11 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       const videoGenreRows = await fetch(`${baseUrl}/api/catalog/genres?scope=video`, { headers }).then((r) => r.json());
       const reggaetonGenre = videoGenreRows.genres.find((genre: { name: string }) => genre.name === 'Reguetón');
       assert.ok(reggaetonGenre, 'predefined music-video genres must exist');
+      const setInitialVideoType = await fetch(`${baseUrl}/api/admin/music-genres/bulk-assign`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ scope: 'video', mediaIds: [musicVideoId], genreIds: [], videoType: 'Visualizers' }),
+      });
+      assert.equal(setInitialVideoType.status, 200);
       const genreOnlyUpdate = await fetch(`${baseUrl}/api/admin/music-genres/bulk-assign`, {
         method: 'POST', headers,
         body: JSON.stringify({ scope: 'video', mediaIds: [musicVideoId], genreIds: [reggaetonGenre.id] }),
