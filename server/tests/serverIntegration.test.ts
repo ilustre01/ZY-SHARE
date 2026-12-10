@@ -502,25 +502,27 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
 
     // Administrators can intentionally reclassify an existing personal-video
     // library as music videos without deleting or reimporting its media rows.
-    const hideMusicVideoLibrary = await fetch(`${baseUrl}/api/libraries/${musicVideoLibrary.library.id}`, {
-      method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos personales' }),
-    });
-    assert.equal(hideMusicVideoLibrary.status, 200);
-    const musicVideosWhilePersonal = await fetch(
+    const classifyPersonalLibraryAsMusicVideo = await fetch(
+      `${baseUrl}/api/libraries/${personalVideoLibrary.library.id}`,
+      { method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos musicales' }) },
+    );
+    assert.equal(classifyPersonalLibraryAsMusicVideo.status, 200);
+    const personalVideoInMusicCatalog = await fetch(
       `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
     ).then((r) => r.json());
-    assert.ok(!musicVideosWhilePersonal.items.some((item: { id: number }) => item.id === musicVideoId),
-      'videos in a personal library must remain outside the music-video section');
+    assert.ok(personalVideoInMusicCatalog.items.some((item: { id: number }) => item.id === personalVideo.id),
+      'changing a personal library to music videos must include its unclassified video records');
 
-    const restoreMusicVideoLibrary = await fetch(`${baseUrl}/api/libraries/${musicVideoLibrary.library.id}`, {
-      method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos musicales' }),
-    });
-    assert.equal(restoreMusicVideoLibrary.status, 200);
-    const restoredMusicVideos = await fetch(
+    const restorePersonalLibrary = await fetch(
+      `${baseUrl}/api/libraries/${personalVideoLibrary.library.id}`,
+      { method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos personales' }) },
+    );
+    assert.equal(restorePersonalLibrary.status, 200);
+    const personalVideoRestoredToPersonal = await fetch(
       `${baseUrl}/api/catalog/media?type=video&musicVideos=1`, { headers }
     ).then((r) => r.json());
-    assert.ok(restoredMusicVideos.items.some((item: { id: number }) => item.id === musicVideoId),
-      'changing the library category must reveal its existing videoclip records without reimporting them');
+    assert.ok(!personalVideoRestoredToPersonal.items.some((item: { id: number }) => item.id === personalVideo.id),
+      'returning the library to personal videos must exclude the unclassified personal video');
 
     // One damaged/legacy table must not turn the entire Home endpoint into a
     // 500. The healthy catalog sections must continue to be returned and the
