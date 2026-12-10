@@ -769,9 +769,7 @@ export function registerApiRoutes(
 
     const recentlyPlayedMusicVideos = db
       .prepare(
-        `SELECT m.id, m.id AS media_file_id, m.library_id, m.file_name, m.media_type,
-                m.duration_sec, m.thumbnail_path, m.metadata_json, m.music_video_type,
-                m.extension, m.created_at, m.play_count, h.last_played_at
+        `SELECT m.*, m.id AS media_file_id, h.last_played_at
          FROM PlaybackHistory h
          JOIN MediaFiles m ON m.id = h.media_file_id
          JOIN Libraries l ON l.id = m.library_id
