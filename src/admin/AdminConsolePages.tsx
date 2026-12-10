@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, getStreamTicket } from '../services/api';
 import type { DashboardStats, LibraryRecord, LibrarySourceRecord, ZyUser } from '../types/zy';
+import { isLibraryCategory, LIBRARY_CATEGORIES } from '../../shared/libraryCategories.ts';
 import { formatBytes, formatUptime } from '../utils/formatters';
 
 interface AdminConsoleProps {
@@ -44,19 +45,6 @@ interface AdminConsoleProps {
   onToggleTheme: () => void;
   onUserUpdated: (user: ZyUser) => void;
 }
-
-const LIBRARY_CATEGORY_OPTIONS = [
-  'Películas',
-  'Series',
-  'Anime',
-  'Documentales',
-  'Música',
-  'Vídeos musicales',
-  'Vídeos personales',
-  'Fotografías',
-  'Otras bibliotecas',
-] as const;
-
 
 export function AdminConsolePage({
   section,
@@ -764,7 +752,7 @@ export function AdminConsolePage({
                     onChange={(e) => setLibCategory(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
                   >
-                    {LIBRARY_CATEGORY_OPTIONS.map((cat) => (
+                    {LIBRARY_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
@@ -900,6 +888,11 @@ export function AdminConsolePage({
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {lib.category} · {lib.item_count} elementos · {(lib.sources || []).filter((source) => Number(source.is_active) === 1).length} fuentes activas
                     </p>
+                    {!isLibraryCategory(lib.category) && (
+                      <p role="status" className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                        Categoría antigua «{lib.category}»: esta biblioteca se conserva sin cambios. Selecciona una de las cuatro categorías para reclasificarla manualmente.
+                      </p>
+                    )}
                   </div>
                   {isAdmin && (
                     <div className="flex flex-wrap items-center gap-2">
@@ -907,14 +900,11 @@ export function AdminConsolePage({
                         Categoría
                         <select
                           aria-label={'Categoría de ' + lib.name}
-                          value={lib.category}
+                          value={isLibraryCategory(lib.category) ? lib.category : ''}
                           onChange={(e) => void handleChangeLibraryCategory(lib, e.target.value)}
                           className="max-w-44 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-xs"
                         >
-                          {!LIBRARY_CATEGORY_OPTIONS.includes(lib.category as typeof LIBRARY_CATEGORY_OPTIONS[number]) && (
-                            <option value={lib.category}>{lib.category}</option>
-                          )}
-                          {LIBRARY_CATEGORY_OPTIONS.map((category) => (
+                          {LIBRARY_CATEGORIES.map((category) => (
                             <option key={category} value={category}>{category}</option>
                           ))}
                         </select>
