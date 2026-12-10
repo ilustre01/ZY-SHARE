@@ -24,5 +24,5 @@ export type LegacyLibraryCategory = (typeof LEGACY_LIBRARY_CATEGORIES)[number];
 
 export function isLibraryCategory(value: unknown): value is LibraryCategory {
   return typeof value === 'string' &&
-    (LIBRARY_CATEGORIES as readonly string[]).includes(value.trim());
+    (LIBRARY_CATEGORIES as readonly string[]).includes(value);
 }
