@@ -549,12 +549,13 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
     assert.ok(personalVideoInMusicCatalog.items.some((item: { id: number }) => item.id === personalVideo.id),
       'changing a personal library to music videos must include its unclassified video records');
 
-    const rejectLegacyCategoryUpdate = await fetch(
-      `${baseUrl}/api/libraries/${personalVideoLibraryId}`,
-      { method: 'PATCH', headers, body: JSON.stringify({ category: 'Vídeos personales' }) },
-    );
-    assert.equal(rejectLegacyCategoryUpdate.status, 400,
-      'the API must not reintroduce a retired category during manual reclassification');
+    for (const category of retiredLibraryCategories) {
+      const rejectedUpdate = await fetch(
+        `${baseUrl}/api/libraries/${personalVideoLibraryId}`,
+        { method: 'PATCH', headers, body: JSON.stringify({ category }) },
+      );
+      assert.equal(rejectedUpdate.status, 400, category + ' must not be reintroduced by the update API');
+    }
 
     const compatibilityDb = initDatabase(dbPath);
     try {
