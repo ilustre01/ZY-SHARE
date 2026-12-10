@@ -111,32 +111,36 @@ test('server restart automatically imports new music tracks and music videos fro
 
     let musicTotal = 0;
     let videoTotal = 0;
+    let musicScan: { status: string; addedFiles: number; pendingFiles?: number; metadataPendingFiles?: number } | undefined;
+    let videoScan: { status: string; addedFiles: number; pendingFiles?: number; metadataPendingFiles?: number } | undefined;
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
-      const [music, videos] = await Promise.all([
+      const [music, videos, libraries] = await Promise.all([
         requestJson<{ total: number }>(baseUrl + '/api/catalog/media?type=music&limit=200', { headers }),
         requestJson<{ total: number }>(baseUrl + '/api/catalog/media?type=video&musicVideos=1&limit=200', { headers }),
+        requestJson<{
+          scans: Array<{
+            libraryId: number;
+            status: string;
+            addedFiles: number;
+            pendingFiles?: number;
+            metadataPendingFiles?: number;
+          }>;
+        }>(baseUrl + '/api/libraries', { headers }),
       ]);
       musicTotal = music.total;
       videoTotal = videos.total;
-      if (musicTotal === 2 && videoTotal === 2) break;
+      musicScan = libraries.scans.find((scan) => scan.libraryId === musicLibrary.library.id);
+      videoScan = libraries.scans.find((scan) => scan.libraryId === videoLibrary.library.id);
+      const scansComplete = musicScan?.status === 'completed' && videoScan?.status === 'completed' &&
+        (musicScan.pendingFiles || 0) === 0 && (videoScan.pendingFiles || 0) === 0 &&
+        (musicScan.metadataPendingFiles || 0) === 0 && (videoScan.metadataPendingFiles || 0) === 0;
+      if (musicTotal === 2 && videoTotal === 2 && scansComplete) break;
       await delay(50);
     }
 
     assert.equal(musicTotal, 2, 'startup scan must import the new song from the saved music library');
     assert.equal(videoTotal, 2, 'startup scan must import the new music video from the saved video library');
-
-    const libraries = await requestJson<{
-      scans: Array<{
-        libraryId: number;
-        status: string;
-        addedFiles: number;
-        pendingFiles?: number;
-        metadataPendingFiles?: number;
-      }>;
-    }>(baseUrl + '/api/libraries', { headers });
-    const musicScan = libraries.scans.find((scan) => scan.libraryId === musicLibrary.library.id);
-    const videoScan = libraries.scans.find((scan) => scan.libraryId === videoLibrary.library.id);
     assert.ok(musicScan);
     assert.ok(videoScan);
     assert.equal(musicScan.status, 'completed');
