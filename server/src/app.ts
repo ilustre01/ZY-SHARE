@@ -24,6 +24,8 @@ export interface CreateServerOptions {
   disableVite?: boolean;
   /** Rescan all configured libraries after the production HTTP server is ready. */
   autoScanOnStart?: boolean;
+  /** Periodically recheck active sources so files added while running are imported automatically. */
+  autoScanIntervalMs?: number;
 }
 
 export async function createZyShareServer(options: CreateServerOptions = {}): Promise<{
@@ -35,6 +37,44 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   const host = options.host ?? (process.env.HOST || '0.0.0.0');
   const db = initDatabase(options.dbPath);
   let startupScanPromise: Promise<void> | null = null;
+  let periodicScanTimer: ReturnType<typeof setTimeout> | null = null;
+  let serverClosing = false;
+
+  const scanConfiguredLibraries = async (): Promise<void> => {
+    try {
+      const configuredLibraries = db.prepare(
+        `SELECT l.id, l.name FROM Libraries l
+         WHERE EXISTS (
+           SELECT 1 FROM MediaSources s WHERE s.library_id = l.id AND s.is_active = 1
+         ) OR trim(COALESCE(l.folder_path, '')) <> ''
+         ORDER BY l.id`
+      ).all() as Array<{ id: number; name: string }>;
+
+      // Scan sequentially to avoid saturating slow HDDs or removable drives.
+      for (const library of configuredLibraries) {
+        try {
+          const result = await scanLibrary(db, library.id, (progress) => {
+            wsHub.broadcast('scan_progress', progress);
+          });
+          if (result.status !== 'completed') {
+            console.warn('[ZY SHARE] Sincronización automática con incidencias:', {
+              library: library.name,
+              status: result.status,
+              error: result.error || '',
+              errorFiles: result.errorFiles || 0,
+            });
+          }
+        } catch (error) {
+          console.error('[ZY SHARE] No se pudo sincronizar la biblioteca:', {
+            library: library.name,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } catch (error) {
+      console.error('[ZY SHARE] No se pudo enumerar las bibliotecas para sincronización:', error);
+    }
+  };
 
   const app = Fastify({
     logger: false,
@@ -51,6 +91,8 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
   // on Windows, where an open SQLite file cannot be removed during test cleanup
   // or application upgrades.
   app.addHook('onClose', async () => {
+    serverClosing = true;
+    if (periodicScanTimer) clearTimeout(periodicScanTimer);
     if (startupScanPromise) await startupScanPromise.catch(() => {});
     closeDatabase(db);
   });
@@ -91,39 +133,27 @@ export async function createZyShareServer(options: CreateServerOptions = {}): Pr
 
   if (options.autoScanOnStart) {
     app.addHook('onReady', async () => {
-      const configuredLibraries = db.prepare(
-        `SELECT l.id, l.name FROM Libraries l
-         WHERE EXISTS (
-           SELECT 1 FROM MediaSources s WHERE s.library_id = l.id AND s.is_active = 1
-         ) OR trim(COALESCE(l.folder_path, '')) <> ''
-         ORDER BY l.id`
-      ).all() as Array<{ id: number; name: string }>;
+      const intervalMs = Math.max(100, Math.floor(options.autoScanIntervalMs ?? 5 * 60 * 1000));
+      const scheduleNextScan = () => {
+        if (serverClosing) return;
+        periodicScanTimer = setTimeout(() => {
+          if (serverClosing) return;
+          startupScanPromise = scanConfiguredLibraries();
+          void startupScanPromise.then(scheduleNextScan, (error) => {
+            console.error('[ZY SHARE] Falló el ciclo de sincronización automática:', error);
+            scheduleNextScan();
+          });
+        }, intervalMs);
+        periodicScanTimer.unref?.();
+      };
 
-      // Scan sequentially to avoid saturating slow HDDs or removable drives.
-      // The HTTP listener remains available while import progress is broadcast.
-      startupScanPromise = (async () => {
-        for (const library of configuredLibraries) {
-          try {
-            const result = await scanLibrary(db, library.id, (progress) => {
-              wsHub.broadcast('scan_progress', progress);
-            });
-            if (result.status !== 'completed') {
-              console.warn('[ZY SHARE] Escaneo de inicio con incidencias:', {
-                library: library.name,
-                status: result.status,
-                error: result.error || '',
-                errorFiles: result.errorFiles || 0,
-              });
-            }
-          } catch (error) {
-            console.error('[ZY SHARE] No se pudo completar el escaneo de inicio:', {
-              library: library.name,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }
-      })();
-      void startupScanPromise;
+      // Run one full sync as soon as the server is ready, then periodically
+      // discover files added while ZY SHARE remains open.
+      startupScanPromise = scanConfiguredLibraries();
+      void startupScanPromise.then(scheduleNextScan, (error) => {
+        console.error('[ZY SHARE] Falló el escaneo inicial:', error);
+        scheduleNextScan();
+      });
     });
   }
 
