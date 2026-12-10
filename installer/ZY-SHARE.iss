@@ -1,5 +1,5 @@
 #define AppName "ZY SHARE PRIVATE MEDIA SERVER"
-#define AppVersion "1.0.1"
+#define AppVersion "1.0.2"
 #define AppPublisher "ZY INTERTECHNOLOGY"
 
 [Setup]
@@ -27,7 +27,7 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion=1.0.1.0
+VersionInfoVersion=1.0.2.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription=Instalador de ZY SHARE PRIVATE MEDIA SERVER
 VersionInfoProductName=ZY SHARE PRIVATE MEDIA SERVER
