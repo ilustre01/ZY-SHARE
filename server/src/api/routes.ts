@@ -34,6 +34,7 @@ import { MemoryRateLimiter } from '../security/rateLimit.ts';
 import { streamFileWithRange } from '../streaming/rangeStreamer.ts';
 import { convertSubtitleFileToVtt } from '../streaming/subtitleService.ts';
 import { makeGenreSlug, MUSIC_VIDEO_TYPES, musicVideoEligibilitySql, setManualMediaGenres } from '../libraries/musicVideoCatalog.ts';
+import { isLibraryCategory, LIBRARY_CATEGORIES } from '../../../shared/libraryCategories.ts';
 import {
   clearPlaybackHeartbeat,
   detectLanAddresses,
@@ -376,6 +377,11 @@ export function registerApiRoutes(
     };
     const name = (body.name || '').trim();
     const category = (body.category || 'Películas').trim();
+    if (!isLibraryCategory(category)) {
+      return reply.code(400).send({
+        error: 'Categoría de biblioteca no válida. Opciones disponibles: ' + LIBRARY_CATEGORIES.join(', '),
+      });
+    }
     if (!name) return reply.code(400).send({ error: 'El nombre de la biblioteca es obligatorio' });
     if (!body.folderPath?.trim()) return reply.code(400).send({ error: 'La ruta de la carpeta es obligatoria' });
 
@@ -566,6 +572,13 @@ export function registerApiRoutes(
       | undefined;
     if (!existing) return reply.code(404).send({ error: 'Biblioteca no encontrada' });
 
+    const nextCategory = body.category === undefined ? undefined : body.category.trim();
+    if (nextCategory !== undefined && !isLibraryCategory(nextCategory)) {
+      return reply.code(400).send({
+        error: 'Categoría de biblioteca no válida. Opciones disponibles: ' + LIBRARY_CATEGORIES.join(', '),
+      });
+    }
+
     if (body.isPrivate !== undefined && Boolean(existing.is_private) !== body.isPrivate) {
       // Never inherit old broad-library grants when a public library becomes
       // private. The administrator must explicitly select each permitted user.
@@ -591,8 +604,8 @@ export function registerApiRoutes(
     if (body.name?.trim()) {
       db.prepare('UPDATE Libraries SET name = ? WHERE id = ?').run(body.name.trim(), id);
     }
-    if (body.category?.trim()) {
-      db.prepare('UPDATE Libraries SET category = ? WHERE id = ?').run(body.category.trim(), id);
+    if (nextCategory !== undefined) {
+      db.prepare('UPDATE Libraries SET category = ? WHERE id = ?').run(nextCategory, id);
     }
     if (body.autoScan !== undefined) {
       db.prepare('UPDATE Libraries SET auto_scan = ? WHERE id = ?').run(body.autoScan ? 1 : 0, id);
