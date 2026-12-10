@@ -422,6 +422,17 @@ test('ZY SHARE end-to-end server integration: auth, library scan, HTTP 206 Range
       assert.equal(afterExplicitTypeClear.items[0].music_video_type, '',
         'the administrator can still deliberately clear the video type');
 
+     const homeWithoutPlaybackHistoryResponse = await fetch(`${baseUrl}/api/catalog/home`, { headers });
+     assert.equal(homeWithoutPlaybackHistoryResponse.status, 200);
+     const homeWithoutPlaybackHistory = await homeWithoutPlaybackHistoryResponse.json() as {
+       recentlyPlayedMusicVideos: unknown[];
+       sectionErrors: string[];
+     };
+     assert.deepEqual(homeWithoutPlaybackHistory.recentlyPlayedMusicVideos, [],
+       'a user without playback history must receive a normal empty section');
+     assert.deepEqual(homeWithoutPlaybackHistory.sectionErrors, [],
+       'an empty history must not be reported as a failed Home section');
+
      for (const id of [musicId, musicVideoId, personalVideo.id]) {
        const progress = await fetch(`${baseUrl}/api/playback/progress`, {
          method: 'POST', headers,
