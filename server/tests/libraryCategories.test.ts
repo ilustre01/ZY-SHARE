@@ -8,6 +8,7 @@ import {
 import { MOVIE_GENRES } from '../../shared/movieGenres.ts';
 import { MUSIC_GENRES, VIDEO_GENRES } from '../../shared/musicVideoGenres.ts';
 import { SERIES_GENRES } from '../../shared/seriesGenres.ts';
+import { inferMediaType } from '../src/libraries/libraryScanner.ts';
 
 test('new and manually reclassified libraries expose exactly four canonical categories', () => {
   assert.deepEqual(LIBRARY_CATEGORIES, [
@@ -47,4 +48,21 @@ test('retiring library categories does not remove movie, series, or music genres
   assert.ok(SERIES_GENRES.includes('Animación'));
   assert.ok(MUSIC_GENRES.includes('Trap'));
   assert.ok(VIDEO_GENRES.includes('Trap'));
+});
+
+test('retired library labels remain scanner-compatible for existing sources only', () => {
+  const legacyTypeByCategory = new Map<string, string | null>([
+    ['Anime', 'episode'],
+    ['Documentales', 'movie'],
+    ['Vídeos personales', 'video'],
+    ['Fotografías', 'photo'],
+    ['Otras bibliotecas', 'video'],
+  ]);
+
+  for (const [category, expectedType] of legacyTypeByCategory) {
+    assert.equal(LEGACY_LIBRARY_CATEGORIES.includes(category as (typeof LEGACY_LIBRARY_CATEGORIES)[number]), true);
+    assert.equal(LIBRARY_CATEGORIES.includes(category as (typeof LIBRARY_CATEGORIES)[number]), false);
+    const extension = category === 'Fotografías' ? '.jpg' : '.mp4';
+    assert.equal(inferMediaType(category, extension), expectedType, category + ' must keep its old scan behavior');
+  }
 });

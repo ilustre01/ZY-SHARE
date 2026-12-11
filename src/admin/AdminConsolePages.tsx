@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, getStreamTicket } from '../services/api';
 import type { DashboardStats, LibraryRecord, LibrarySourceRecord, ZyUser } from '../types/zy';
-import { isLibraryCategory, LIBRARY_CATEGORIES } from '../../shared/libraryCategories.ts';
+import { isLibraryCategory, LIBRARY_CATEGORIES, type LibraryCategory } from '../../shared/libraryCategories.ts';
 import { formatBytes, formatUptime } from '../utils/formatters';
 
 interface AdminConsoleProps {
@@ -77,7 +77,7 @@ export function AdminConsolePage({
 
   // Library form
   const [libName, setLibName] = useState('');
-  const [libCategory, setLibCategory] = useState('Películas');
+  const [libCategory, setLibCategory] = useState<LibraryCategory>('Películas');
   const [libPath, setLibPath] = useState('');
   const [libCreateIfMissing, setLibCreateIfMissing] = useState(false);
   const [libIsPrivate, setLibIsPrivate] = useState(false);
@@ -272,6 +272,10 @@ export function AdminConsolePage({
     e.preventDefault();
     setError('');
     setFeedback('');
+    if (!isLibraryCategory(libCategory)) {
+      setError('Selecciona una de las cuatro categorías disponibles.');
+      return;
+    }
     try {
       const res = await withScanProgress('Escaneando ' + libName, () => apiFetch<{
         scan: { addedFiles: number; scannedFiles: number; filesDiscovered?: number; updatedFiles: number; missingFiles?: number; skippedFiles?: number; errorFiles?: number; status?: string; error?: string };
@@ -427,7 +431,7 @@ export function AdminConsolePage({
   }
 
   async function handleChangeLibraryCategory(library: LibraryRecord, category: string) {
-    if (!category.trim() || category === library.category) return;
+    if (!isLibraryCategory(category) || category === library.category) return;
     const confirmed = window.confirm(
       '¿Cambiar la categoría de "' + library.name + '" de "' + library.category + '" a "' + category + '"? ' +
       'Los archivos y sus registros no se moverán ni se eliminarán. Si seleccionas Vídeos musicales, todos los vídeos de esta biblioteca podrán aparecer en esa sección.'
@@ -749,7 +753,9 @@ export function AdminConsolePage({
                   <select
                     id="lib-cat"
                     value={libCategory}
-                    onChange={(e) => setLibCategory(e.target.value)}
+                    onChange={(e) => {
+                      if (isLibraryCategory(e.target.value)) setLibCategory(e.target.value);
+                    }}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-sm"
                   >
                     {LIBRARY_CATEGORIES.map((cat) => (
@@ -901,9 +907,16 @@ export function AdminConsolePage({
                         <select
                           aria-label={'Categoría de ' + lib.name}
                           value={isLibraryCategory(lib.category) ? lib.category : ''}
-                          onChange={(e) => void handleChangeLibraryCategory(lib, e.target.value)}
+                          onChange={(e) => {
+                            if (isLibraryCategory(e.target.value)) {
+                              void handleChangeLibraryCategory(lib, e.target.value);
+                            }
+                          }}
                           className="max-w-44 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#060913] text-xs"
                         >
+                          {!isLibraryCategory(lib.category) && (
+                            <option value="" disabled hidden>Clasificación pendiente</option>
+                          )}
                           {LIBRARY_CATEGORIES.map((category) => (
                             <option key={category} value={category}>{category}</option>
                           ))}
